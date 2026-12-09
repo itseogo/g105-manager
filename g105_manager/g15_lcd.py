@@ -47,12 +47,19 @@ LCD_PACKET_SIZE = 992  # 32 header bytes (byte 0 = 0x03) + 960 pixel bytes (6 * 
 LCD_PAGE_SYSTEM = "system"
 LCD_PAGE_PROFILE = "profile"
 LCD_PAGE_CLOCK = "clock"
-ALL_LCD_PAGES = (LCD_PAGE_SYSTEM, LCD_PAGE_PROFILE, LCD_PAGE_CLOCK)
+LCD_PAGE_STOPWATCH = "stopwatch"
+ALL_LCD_PAGES = (
+    LCD_PAGE_SYSTEM,
+    LCD_PAGE_PROFILE,
+    LCD_PAGE_CLOCK,
+    LCD_PAGE_STOPWATCH,
+)
 
 LCD_PAGE_TITLES = {
     LCD_PAGE_SYSTEM: "System-Monitor",
-    LCD_PAGE_PROFILE: "Profil & G1–G6",
+    LCD_PAGE_PROFILE: "Profil & G-Tasten",
     LCD_PAGE_CLOCK: "Große Uhr & Datum",
+    LCD_PAGE_STOPWATCH: "Stoppuhr & Timer",
 }
 
 WEEKDAYS_DE = ("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")
@@ -300,6 +307,26 @@ class LcdCanvas:
             self.set_pixel(x + 10, y + 1, True)
             self.set_pixel(x + 10, y + 9, True)
 
+    def draw_softkey_bar(self, labels: Tuple[str, str, str, str]) -> None:
+        """Draw a crisp 4-button softkey bar aligned above the 4 physical LCD buttons."""
+        y_line = self.height - 9  # y = 34
+        self.draw_hline(0, y_line, self.width, True)
+        slot_w = self.width // 4  # 40 px per button
+        for idx, raw_label in enumerate(labels):
+            x0 = idx * slot_w
+            if idx > 0:
+                self.draw_vline(x0, y_line + 1, self.height - y_line - 1, True)
+            lbl = raw_label.strip()
+            if lbl:
+                self.draw_text(
+                    x0 + slot_w // 2,
+                    y_line + 2,
+                    lbl,
+                    scale=1,
+                    align="center",
+                    max_width=slot_w - 4,
+                )
+
     def to_g15_packet(self, invert: bool = False) -> bytes:
         """Convert 160x43 pixel buffer into the exact 992-byte G15 HID Output Report 0x03."""
         pkt = bytearray(LCD_PACKET_SIZE)
@@ -491,9 +518,15 @@ class G15LcdController:
         self,
         get_config: Callable[[], Dict[str, Any]],
         on_preview_frame: Optional[Callable[[bytes, str], None]] = None,
+        on_select_profile: Optional[Callable[[str], None]] = None,
+        on_toggle_invert: Optional[Callable[[], None]] = None,
+        on_backlight_changed: Optional[Callable[[int], None]] = None,
     ) -> None:
         self._get_config = get_config
         self._on_preview_frame = on_preview_frame
+        self._on_select_profile = on_select_profile
+        self._on_toggle_invert = on_toggle_invert
+        self._on_backlight_changed = on_backlight_changed
         self._device = G15LcdDevice()
         self._stats_collector = SystemStatsCollector()
         self._volume_monitor = VolumeMonitor(self._on_system_volume_changed)
@@ -506,6 +539,18 @@ class G15LcdController:
         self._current_page: str = LCD_PAGE_SYSTEM
         self._last_stats = SystemStats()
         self._last_stats_ts: float = 0.0
+
+        # Page-specific interactive state (controlled via the 4 buttons under the LCD)
+        self._clock_show_seconds: bool = True
+        self._profile_bank_idx: int = 0  # 0=G1-G6, 1=G7-G12, 2=G13-G18 (18-key models)
+        self._sw_mode: str = "stopwatch"  # "stopwatch" or "timer"
+        self._sw_running: bool = False
+        self._sw_elapsed: float = 0.0
+        self._sw_started_at: float = 0.0
+        self._sw_lap_s: Optional[float] = None
+        self._timer_preset_s: float = 300.0  # 5:00 default countdown
+        self._timer_remaining: float = 300.0
+        self._timer_finished: bool = False
 
         # Temporary overlays: (expiry_monotonic, payload)
         self._volume_overlay: Optional[Tuple[float, int, bool]] = None
@@ -608,23 +653,222 @@ class G15LcdController:
             self._gkey_overlay = (time.monotonic() + 1.5, title, detail)
         self.request_redraw()
 
+    def _current_stopwatch_value(self, now: Optional[float] = None) -> float:
+        now = time.monotonic() if now is None else now
+        if self._sw_mode == "stopwatch":
+            if self._sw_running:
+                return self._sw_elapsed + (now - self._sw_started_at)
+            return self._sw_elapsed
+        # Countdown timer mode
+        if self._sw_running:
+            rem = self._timer_remaining - (now - self._sw_started_at)
+            if rem <= 0.0:
+                self._timer_remaining = 0.0
+                self._sw_running = False
+                self._timer_finished = True
+                return 0.0
+            return rem
+        return self._timer_remaining
+
+    def _cycle_lcd_backlight(self) -> int:
+        cur_info = get_g15_backlight("lcd")
+        if cur_info is None:
+            next_lvl = 2
+        else:
+            cur, mx = cur_info
+            cur_lvl = 0 if cur <= 0 else (2 if cur >= mx else 1)
+            next_lvl = (cur_lvl + 1) % 3
+        set_g15_backlight("lcd", next_lvl)
+        if self._on_backlight_changed is not None:
+            try:
+                self._on_backlight_changed(next_lvl)
+            except Exception:
+                pass
+        return next_lvl
+
+    def _cycle_profile(self) -> str:
+        cur = self._get_config().get("active_profile", "M1")
+        order = ("M1", "M2", "M3")
+        nxt = order[(order.index(cur) + 1) % 3] if cur in order else "M1"
+        if self._on_select_profile is not None:
+            self._on_select_profile(nxt)
+        return nxt
+
+    def current_softkey_labels(self) -> Tuple[str, str, str, str]:
+        """Return the 4 context-sensitive labels for LCD2..LCD5 on the active screen."""
+        cfg = self._get_config()
+        model_keys = g_keys_for_model(cfg.get("keyboard_model", "auto"))
+        with self._lock:
+            page = self._current_page
+            sw_mode = self._sw_mode
+            sw_running = self._sw_running
+            show_sec = self._clock_show_seconds
+            bank_idx = self._profile_bank_idx
+
+        if page == LCD_PAGE_STOPWATCH:
+            b1 = "STOP" if sw_running else "START"
+            b2 = "RUNDE" if sw_mode == "stopwatch" else "+1m"
+            b3 = "RESET"
+            b4 = "TIMER" if sw_mode == "stopwatch" else "STOPP"
+            return (b1, b2, b3, b4)
+
+        if page == LCD_PAGE_PROFILE:
+            if len(model_keys) > 6:
+                bank_lbl = ("G7-12", "G13-18", "G1-6")[bank_idx % 3]
+            else:
+                bank_lbl = "VOL"
+            return ("M1", "M2", "M3", bank_lbl)
+
+        if page == LCD_PAGE_CLOCK:
+            return ("OHNE S" if show_sec else "MIT S", "INV", "VOL", "HELL")
+
+        # System-Monitor page
+        return ("PROF", "INV", "VOL", "HELL")
+
     def handle_lcd_button(self, btn_name: str) -> Optional[str]:
-        """Handle physical G15 LCD menu buttons (LCD1..LCD5). Returns optional status note."""
+        """Handle physical G15/G510 LCD buttons:
+          - LCD1 (round button left of LCD): cycle through enabled display pages
+          - LCD2..LCD5 (4 buttons directly under LCD): context-sensitive page actions
+        """
         if btn_name == "LCD1":
             page = self.next_page()
-            return f"LCD-Ansicht: {LCD_PAGE_TITLES.get(page, page)}"
+            return f"LCD-Menü: {LCD_PAGE_TITLES.get(page, page)}"
+
+        with self._lock:
+            page = self._current_page
+
+        # --- Page: Stoppuhr & Timer ---
+        if page == LCD_PAGE_STOPWATCH:
+            now = time.monotonic()
+            if btn_name == "LCD2":  # START / STOP
+                with self._lock:
+                    if self._sw_mode == "stopwatch":
+                        if self._sw_running:
+                            self._sw_elapsed += now - self._sw_started_at
+                            self._sw_running = False
+                            msg = "Stoppuhr pausiert"
+                        else:
+                            self._sw_started_at = now
+                            self._sw_running = True
+                            msg = "Stoppuhr gestartet"
+                    else:
+                        if self._sw_running:
+                            self._timer_remaining = max(
+                                0.0, self._timer_remaining - (now - self._sw_started_at)
+                            )
+                            self._sw_running = False
+                            msg = "Timer pausiert"
+                        else:
+                            if self._timer_remaining <= 0.0:
+                                self._timer_remaining = self._timer_preset_s
+                            self._timer_finished = False
+                            self._sw_started_at = now
+                            self._sw_running = True
+                            msg = "Timer gestartet"
+                self.request_redraw()
+                return msg
+
+            if btn_name == "LCD3":  # RUNDE / +1m
+                with self._lock:
+                    if self._sw_mode == "stopwatch":
+                        self._sw_lap_s = self._current_stopwatch_value(now)
+                        msg = f"Rundenzeit gespeichert: {self._format_duration(self._sw_lap_s)}"
+                    else:
+                        if self._sw_running:
+                            self._timer_remaining = max(
+                                0.0, self._timer_remaining - (now - self._sw_started_at)
+                            )
+                            self._sw_started_at = now
+                        self._timer_remaining = min(3599.0, self._timer_remaining + 60.0)
+                        self._timer_preset_s = max(60.0, self._timer_remaining)
+                        self._timer_finished = False
+                        msg = f"Timer +1 Min ({self._format_mmss(self._timer_remaining)})"
+                self.request_redraw()
+                return msg
+
+            if btn_name == "LCD4":  # RESET
+                with self._lock:
+                    self._sw_running = False
+                    if self._sw_mode == "stopwatch":
+                        self._sw_elapsed = 0.0
+                        self._sw_lap_s = None
+                        msg = "Stoppuhr zurückgesetzt"
+                    else:
+                        self._timer_remaining = self._timer_preset_s
+                        self._timer_finished = False
+                        msg = "Timer zurückgesetzt"
+                self.request_redraw()
+                return msg
+
+            if btn_name == "LCD5":  # MODUS (Stoppuhr <-> Timer)
+                with self._lock:
+                    if self._sw_running:
+                        if self._sw_mode == "stopwatch":
+                            self._sw_elapsed += now - self._sw_started_at
+                        else:
+                            self._timer_remaining = max(
+                                0.0, self._timer_remaining - (now - self._sw_started_at)
+                            )
+                        self._sw_running = False
+                    self._sw_mode = "timer" if self._sw_mode == "stopwatch" else "stopwatch"
+                    self._timer_finished = False
+                    msg = "LCD-Modus: Timer" if self._sw_mode == "timer" else "LCD-Modus: Stoppuhr"
+                self.request_redraw()
+                return msg
+
+        # --- Page: Profil & G-Tasten ---
+        if page == LCD_PAGE_PROFILE:
+            if btn_name in ("LCD2", "LCD3", "LCD4"):
+                prof = {"LCD2": "M1", "LCD3": "M2", "LCD4": "M3"}[btn_name]
+                if self._on_select_profile is not None:
+                    self._on_select_profile(prof)
+                self.request_redraw()
+                return f"Profil {prof} aktiviert"
+            if btn_name == "LCD5":
+                model_keys = g_keys_for_model(self._get_config().get("keyboard_model", "auto"))
+                if len(model_keys) > 6:
+                    with self._lock:
+                        self._profile_bank_idx = (self._profile_bank_idx + 1) % 3
+                        idx = self._profile_bank_idx
+                    self.request_redraw()
+                    return f"LCD G-Tasten-Bank: {('G1–G6', 'G7–G12', 'G13–G18')[idx]}"
+                self.trigger_volume_overlay()
+                return "LCD: Lautstärke eingeblendet"
+
+        # --- Page: Große Uhr & Datum ---
+        if page == LCD_PAGE_CLOCK:
+            if btn_name == "LCD2":
+                with self._lock:
+                    self._clock_show_seconds = not self._clock_show_seconds
+                    state = "mit Sekunden" if self._clock_show_seconds else "ohne Sekunden"
+                self.request_redraw()
+                return f"Uhr-Anzeige: {state}"
+            if btn_name == "LCD3":
+                if self._on_toggle_invert is not None:
+                    self._on_toggle_invert()
+                return "LCD-Invertierung umgeschaltet"
+            if btn_name == "LCD4":
+                self.trigger_volume_overlay()
+                return "LCD: Lautstärke eingeblendet"
+            if btn_name == "LCD5":
+                lvl = self._cycle_lcd_backlight()
+                return f"LCD-Helligkeit: {('Aus', 'Mittel', 'Hell')[lvl]}"
+
+        # --- Page: System-Monitor ---
         if btn_name == "LCD2":
-            page = self.prev_page()
-            return f"LCD-Ansicht: {LCD_PAGE_TITLES.get(page, page)}"
+            nxt = self._cycle_profile()
+            return f"Profil gewechselt: {nxt}"
         if btn_name == "LCD3":
-            page = self.next_page()
-            return f"LCD-Ansicht: {LCD_PAGE_TITLES.get(page, page)}"
+            if self._on_toggle_invert is not None:
+                self._on_toggle_invert()
+            return "LCD-Invertierung umgeschaltet"
         if btn_name == "LCD4":
             self.trigger_volume_overlay()
             return "LCD: Lautstärke eingeblendet"
         if btn_name == "LCD5":
-            page = self.next_page()
-            return f"LCD-Ansicht: {LCD_PAGE_TITLES.get(page, page)}"
+            lvl = self._cycle_lcd_backlight()
+            return f"LCD-Helligkeit: {('Aus', 'Mittel', 'Hell')[lvl]}"
+
         return None
 
     def _on_system_volume_changed(self, percent: int, muted: bool) -> None:
@@ -681,6 +925,10 @@ class G15LcdController:
         if page == LCD_PAGE_PROFILE:
             self._draw_profile_page(canvas, cfg)
             return canvas, LCD_PAGE_TITLES[LCD_PAGE_PROFILE]
+
+        if page == LCD_PAGE_STOPWATCH:
+            self._draw_stopwatch_page(canvas, now)
+            return canvas, LCD_PAGE_TITLES[LCD_PAGE_STOPWATCH]
 
         self._draw_clock_page(canvas, cfg)
         return canvas, LCD_PAGE_TITLES[LCD_PAGE_CLOCK]
@@ -797,29 +1045,32 @@ class G15LcdController:
         prof = cfg.get("active_profile", "M1")
         model = cfg.get("keyboard_model", "auto")
         model_keys = g_keys_for_model(model)
-        c.fill_rect(0, 0, LCD_WIDTH, 10, True)
-        c.draw_text(3, 1, f"PROFIL {prof}", scale=1, on=False)
-        c.draw_text(LCD_WIDTH - 3, 1, time.strftime("%H:%M"), scale=1, on=False, align="right")
+        with self._lock:
+            bank_idx = self._profile_bank_idx % 3
 
-        bindings = cfg.get("profiles", {}).get(prof, {})
-        # For 18-key keyboards (G510/G15 v1), prioritize configured keys so up to 6 fit cleanly
         if len(model_keys) > 6:
-            configured = [
-                k for k in model_keys if bindings.get(k, {}).get("type", ACTION_NONE) != ACTION_NONE
-            ]
-            display_keys = (configured + [k for k in model_keys if k not in configured])[:6]
+            start = bank_idx * 6
+            display_keys = list(model_keys[start : start + 6])
+            bank_tag = f" ({display_keys[0]}-{display_keys[-1]})"
         else:
             display_keys = list(model_keys)
+            bank_tag = ""
 
+        c.fill_rect(0, 0, LCD_WIDTH, 9, True)
+        c.draw_text(2, 1, f"{prof}{bank_tag}", scale=1, on=False)
+        c.draw_text(LCD_WIDTH - 2, 1, time.strftime("%H:%M"), scale=1, on=False, align="right")
+
+        bindings = cfg.get("profiles", {}).get(prof, {})
         for idx, g_key in enumerate(display_keys):
             col = 0 if idx < 3 else 1
             row = idx % 3
             x = 2 + col * 80
-            y = 13 + row * 10
+            y = 11 + row * 8
             b = bindings.get(g_key, {})
             summary = self._short_binding_label(b)
-            c.draw_text(x, y, f"{g_key}:{summary}", scale=1, max_width=77)
-        c.draw_vline(79, 11, LCD_HEIGHT - 11, True)
+            c.draw_text(x, y, f"{g_key}:{summary}", scale=1, max_width=76)
+        c.draw_vline(79, 10, 24, True)
+        c.draw_softkey_bar(self.current_softkey_labels())
 
     @staticmethod
     def _short_binding_label(binding: Dict[str, Any]) -> str:
@@ -839,19 +1090,78 @@ class G15LcdController:
 
     def _draw_clock_page(self, c: LcdCanvas, cfg: Dict[str, Any]) -> None:
         now = time.localtime()
-        time_str = time.strftime("%H:%M:%S", now)
+        with self._lock:
+            show_sec = self._clock_show_seconds
+        time_str = time.strftime("%H:%M:%S" if show_sec else "%H:%M", now)
         day_name = WEEKDAYS_DE[now.tm_wday]
         date_str = f"{day_name}, {time.strftime('%d.%m.%Y', now)}"
         prof = cfg.get("active_profile", "M1")
 
         # Large 2x digital clock centered at top
-        c.draw_text(LCD_WIDTH // 2, 5, time_str, scale=2, align="center")
-        c.draw_hline(6, 25, LCD_WIDTH - 12, True)
-        c.draw_text(6, 31, date_str, scale=1)
+        c.draw_text(LCD_WIDTH // 2, 2, time_str, scale=2, align="center")
+        c.draw_text(4, 22, date_str, scale=1)
 
-        # Active profile badge bottom-right
-        c.fill_rect(LCD_WIDTH - 22, 29, 18, 11, True)
-        c.draw_text(LCD_WIDTH - 13, 31, prof, scale=1, on=False, align="center")
+        # Active profile badge on right
+        c.fill_rect(LCD_WIDTH - 20, 21, 16, 9, True)
+        c.draw_text(LCD_WIDTH - 12, 22, prof, scale=1, on=False, align="center")
+
+        c.draw_softkey_bar(self.current_softkey_labels())
+
+    @staticmethod
+    def _format_duration(seconds: float) -> str:
+        s = max(0.0, seconds)
+        mins = int(s // 60)
+        secs = int(s % 60)
+        tenths = int((s - int(s)) * 10)
+        if mins >= 60:
+            hrs = mins // 60
+            mins = mins % 60
+            return f"{hrs:02d}:{mins:02d}:{secs:02d}"
+        return f"{mins:02d}:{secs:02d}.{tenths}"
+
+    @staticmethod
+    def _format_mmss(seconds: float) -> str:
+        s = max(0.0, seconds)
+        total_secs = int(s + 0.999) if s > 0 else 0
+        mins = total_secs // 60
+        secs = total_secs % 60
+        return f"{mins:02d}:{secs:02d}"
+
+    def _draw_stopwatch_page(self, c: LcdCanvas, now: float) -> None:
+        with self._lock:
+            mode = self._sw_mode
+            val = self._current_stopwatch_value(now)
+            running = self._sw_running
+            lap = self._sw_lap_s
+            finished = self._timer_finished
+
+        header = "STOPPUHR" if mode == "stopwatch" else "TIMER"
+        status_tag = "LAEUFT" if running else ("FERTIG!" if finished else "BEREIT")
+        c.fill_rect(0, 0, LCD_WIDTH, 9, True)
+        c.draw_text(3, 1, header, scale=1, on=False)
+        c.draw_text(LCD_WIDTH - 3, 1, status_tag, scale=1, on=False, align="right")
+
+        time_str = (
+            self._format_duration(val) if mode == "stopwatch" else self._format_mmss(val)
+        )
+        # Flash timer cleanly when countdown reaches 00:00
+        if finished and int(now * 2) % 2 == 0:
+            c.fill_rect(18, 12, LCD_WIDTH - 36, 18, True)
+            c.draw_text(LCD_WIDTH // 2, 14, "00:00!", scale=2, on=False, align="center")
+        elif lap is not None and mode == "stopwatch":
+            c.draw_text(4, 13, time_str, scale=2)
+            c.draw_text(LCD_WIDTH - 3, 13, "RUNDE", scale=1, align="right")
+            c.draw_text(
+                LCD_WIDTH - 3,
+                22,
+                self._format_duration(lap),
+                scale=1,
+                align="right",
+            )
+        else:
+            c.draw_text(LCD_WIDTH // 2, 14, time_str, scale=2, align="center")
+
+        c.draw_softkey_bar(self.current_softkey_labels())
 
     def _run(self) -> None:
         was_enabled = True
@@ -881,10 +1191,14 @@ class G15LcdController:
                         except Exception:
                             pass
 
-            # Determine sleep time: faster wakeup if an overlay is about to expire
+            # Determine sleep time: fast 0.2s tick while stopwatch/timer is running or flashing
             wait_s = 1.0
             now = time.monotonic()
             with self._lock:
+                if self._current_page == LCD_PAGE_STOPWATCH and (
+                    self._sw_running or self._timer_finished
+                ):
+                    wait_s = 0.2
                 for ov in (self._volume_overlay, self._gkey_overlay):
                     if ov is not None:
                         remaining = max(0.05, ov[0] - now)

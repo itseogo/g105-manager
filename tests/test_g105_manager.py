@@ -41,6 +41,7 @@ from g105_manager.g15_lcd import (
     LCD_PACKET_SIZE,
     LCD_PAGE_CLOCK,
     LCD_PAGE_PROFILE,
+    LCD_PAGE_STOPWATCH,
     LCD_PAGE_SYSTEM,
     G15LcdController,
     LcdCanvas,
@@ -211,12 +212,29 @@ class TestG15Lcd(unittest.TestCase):
             ctrl.handle_lcd_button("LCD1")
             self.assertEqual(ctrl.current_page, LCD_PAGE_CLOCK)
             ctrl.handle_lcd_button("LCD1")
+            self.assertEqual(ctrl.current_page, LCD_PAGE_STOPWATCH)
+            ctrl.handle_lcd_button("LCD1")
             self.assertEqual(ctrl.current_page, LCD_PAGE_SYSTEM)
 
             # Disable profile page -> LCD1 skips straight to clock
             cfg.lcd["pages"][LCD_PAGE_PROFILE] = False
             ctrl.handle_lcd_button("LCD1")
             self.assertEqual(ctrl.current_page, LCD_PAGE_CLOCK)
+
+            # Test Stopwatch & Timer 4 softkeys (LCD2..LCD5)
+            ctrl.set_page(LCD_PAGE_STOPWATCH)
+            self.assertEqual(ctrl.current_softkey_labels(), ("START", "RUNDE", "RESET", "TIMER"))
+            ctrl.handle_lcd_button("LCD2")  # Start
+            self.assertEqual(ctrl.current_softkey_labels()[0], "STOP")
+            ctrl.handle_lcd_button("LCD3")  # Lap
+            ctrl.handle_lcd_button("LCD4")  # Reset
+            self.assertEqual(ctrl.current_softkey_labels()[0], "START")
+            ctrl.handle_lcd_button("LCD5")  # Switch to Countdown Timer
+            self.assertEqual(ctrl.current_softkey_labels(), ("START", "+1m", "RESET", "STOPP"))
+            ctrl.handle_lcd_button("LCD3")  # +1m
+            sw_canvas, sw_title = ctrl.render_current_frame()
+            self.assertEqual(sw_title, "Stoppuhr & Timer")
+            self.assertEqual(len(sw_canvas.to_g15_packet()), LCD_PACKET_SIZE)
 
             # Trigger volume bar overlay and verify rendering
             ctrl.trigger_volume_overlay(percent=65, muted=False)
