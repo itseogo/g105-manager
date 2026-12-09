@@ -19,8 +19,8 @@ KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="046d", ATTRS{idProduct
 SUBSYSTEM=="usb", ATTR{idVendor}=="046d", ATTR{idProduct}=="c222", MODE="0666", TAG+="uaccess"
 KERNEL=="event*", SUBSYSTEM=="input", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="c222", MODE="0666", TAG+="uaccess"
 
-# --- G15 M1–M3 Status-LEDs (Kernel-Treiber hid-lg-g15) ---
-ACTION=="add|change", SUBSYSTEM=="leds", KERNEL=="g15::macro_preset*|g15::macro_record|g15::m*", RUN+="/bin/chmod 0666 /sys/class/leds/%k/brightness"
+# --- G15 Status- & Hintergrund-LEDs (Kernel-Treiber hid-lg-g15) ---
+ACTION=="add|change", SUBSYSTEM=="leds", KERNEL=="g15::macro_preset*|g15::macro_record|g15::lcd_backlight|g15::kbd_backlight|g15::m*", RUN+="/bin/chmod 0666 /sys/class/leds/%k/brightness"
 
 # --- Wayland (Zorin OS / GNOME): Zugriff auf /dev/uinput für Strg+V-Texteinfügung ---
 KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"

@@ -48,6 +48,31 @@ def default_key_binding() -> Dict[str, Any]:
     }
 
 
+def default_lcd_config() -> Dict[str, Any]:
+    """Return default Logitech G15 160x43 LCD settings."""
+    return {
+        "enabled": True,
+        "invert": False,
+        "volume_overlay": True,
+        "volume_overlay_sec": 2.0,
+        "gkey_overlay": True,
+        "pages": {
+            "system": True,
+            "profile": True,
+            "clock": True,
+        },
+        "system_widgets": {
+            "clock": True,
+            "cpu_freq": True,
+            "cpu_bars": True,
+            "cpu_temp": True,
+            "gpu": True,
+            "ram": True,
+            "network": True,
+        },
+    }
+
+
 def default_config() -> Dict[str, Any]:
     """Return the full default configuration dictionary."""
     profiles: Dict[str, Dict[str, Dict[str, Any]]] = {}
@@ -66,6 +91,7 @@ def default_config() -> Dict[str, Any]:
             "minimize_to_tray_on_close": True,
             "show_notifications": True,
         },
+        "lcd": default_lcd_config(),
         "profiles": profiles,
     }
 
@@ -92,6 +118,28 @@ def normalize_config(raw: Any) -> Dict[str, Any]:
                         cfg["settings"][key] = max(0, min(2000, int(val)))
                     except (TypeError, ValueError):
                         pass
+
+    raw_lcd = raw.get("lcd")
+    if isinstance(raw_lcd, dict):
+        lcd_cfg = cfg["lcd"]
+        for bool_key in ("enabled", "invert", "volume_overlay", "gkey_overlay"):
+            if bool_key in raw_lcd:
+                lcd_cfg[bool_key] = bool(raw_lcd[bool_key])
+        if "volume_overlay_sec" in raw_lcd:
+            try:
+                lcd_cfg["volume_overlay_sec"] = max(
+                    0.5, min(10.0, float(raw_lcd["volume_overlay_sec"]))
+                )
+            except (TypeError, ValueError):
+                pass
+        if isinstance(raw_lcd.get("pages"), dict):
+            for p_key in lcd_cfg["pages"]:
+                if p_key in raw_lcd["pages"]:
+                    lcd_cfg["pages"][p_key] = bool(raw_lcd["pages"][p_key])
+        if isinstance(raw_lcd.get("system_widgets"), dict):
+            for w_key in lcd_cfg["system_widgets"]:
+                if w_key in raw_lcd["system_widgets"]:
+                    lcd_cfg["system_widgets"][w_key] = bool(raw_lcd["system_widgets"][w_key])
 
     raw_profiles = raw.get("profiles")
     if isinstance(raw_profiles, dict):
@@ -163,6 +211,10 @@ class ConfigManager:
     @property
     def settings(self) -> Dict[str, Any]:
         return self.data["settings"]
+
+    @property
+    def lcd(self) -> Dict[str, Any]:
+        return self.data["lcd"]
 
     def get_binding(self, profile: str, g_key: str) -> Dict[str, Any]:
         """Return a deep copy of the action binding for (profile, g_key)."""

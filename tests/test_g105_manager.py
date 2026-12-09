@@ -27,7 +27,21 @@ from g105_manager.config import (
     PROFILES,
     ConfigManager,
 )
-from g105_manager.hid_device import EV_KEY, G105ReportParser, parse_evdev_event
+from g105_manager.g15_lcd import (
+    LCD_PACKET_SIZE,
+    LCD_PAGE_CLOCK,
+    LCD_PAGE_PROFILE,
+    LCD_PAGE_SYSTEM,
+    G15LcdController,
+    LcdCanvas,
+)
+from g105_manager.hid_device import (
+    EV_KEY,
+    G105ReportParser,
+    parse_evdev_event,
+    parse_evdev_event_full,
+)
+from g105_manager.sysstats import SystemStatsCollector, read_system_volume
 
 
 class TestConfigManager(unittest.TestCase):
@@ -144,6 +158,58 @@ class TestG105ReportParser(unittest.TestCase):
         # KEY_MACRO_PRESET2 (0x2b4) press -> M2
         ev_m2_down = struct.pack("llHHi", 0, 0, EV_KEY, 0x2B4, 1)
         self.assertEqual(parse_evdev_event(ev_m2_down), ([], ["M2"]))
+        # KEY_KBD_LCD_MENU1 (0x2b8) press -> LCD1
+        ev_lcd1_down = struct.pack("llHHi", 0, 0, EV_KEY, 0x2B8, 1)
+        self.assertEqual(parse_evdev_event_full(ev_lcd1_down), ([], [], ["LCD1"]))
+
+
+class TestG15Lcd(unittest.TestCase):
+    def test_canvas_992_byte_packet_and_invert(self) -> None:
+        c = LcdCanvas()
+        c.set_pixel(0, 0, True)   # page 0, col 0, bit 0 -> 0x01
+        c.set_pixel(0, 7, True)   # page 0, col 0, bit 7 -> 0x80
+        c.set_pixel(159, 42, True)  # page 5, col 159, bit 2 -> 0x04
+        pkt = c.to_g15_packet(invert=False)
+        self.assertEqual(len(pkt), LCD_PACKET_SIZE)
+        self.assertEqual(pkt[0], 0x03)
+        self.assertEqual(pkt[32], 0x81)
+        self.assertEqual(pkt[32 + 5 * 160 + 159], 0x04)
+
+        inv = c.to_g15_packet(invert=True)
+        self.assertEqual(inv[0], 0x03)
+        self.assertEqual(inv[32], 0x7E)
+
+    def test_controller_page_cycling_and_volume_overlay(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = ConfigManager(path=Path(tmp) / "config.json")
+            ctrl = G15LcdController(get_config=lambda: cfg.data)
+            self.assertEqual(ctrl.current_page, LCD_PAGE_SYSTEM)
+
+            # Cycle with physical LCD1 button
+            ctrl.handle_lcd_button("LCD1")
+            self.assertEqual(ctrl.current_page, LCD_PAGE_PROFILE)
+            ctrl.handle_lcd_button("LCD1")
+            self.assertEqual(ctrl.current_page, LCD_PAGE_CLOCK)
+            ctrl.handle_lcd_button("LCD1")
+            self.assertEqual(ctrl.current_page, LCD_PAGE_SYSTEM)
+
+            # Disable profile page -> LCD1 skips straight to clock
+            cfg.lcd["pages"][LCD_PAGE_PROFILE] = False
+            ctrl.handle_lcd_button("LCD1")
+            self.assertEqual(ctrl.current_page, LCD_PAGE_CLOCK)
+
+            # Trigger volume bar overlay and verify rendering
+            ctrl.trigger_volume_overlay(percent=65, muted=False)
+            canvas, title = ctrl.render_current_frame()
+            self.assertEqual(title, "Lautstärke")
+            self.assertEqual(len(canvas.to_g15_packet()), LCD_PACKET_SIZE)
+
+            # System stats collector runs cleanly on Linux
+            stats = SystemStatsCollector().sample()
+            self.assertGreaterEqual(stats.ram_used_pct, 0.0)
+            vol, _ = read_system_volume()
+            if vol is not None:
+                self.assertGreaterEqual(vol, 0)
 
 
 class TestActions(unittest.TestCase):

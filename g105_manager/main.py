@@ -23,7 +23,7 @@ from .hid_device import (
     G105ReportParser,
     discover_g105_interfaces,
     has_g15_keyboard_without_gkeys,
-    parse_evdev_event,
+    parse_evdev_event_full,
 )
 
 SINGLE_INSTANCE_KEY = "g105-manager-single-instance"
@@ -101,14 +101,17 @@ def run_debug_hid() -> int:
                 continue
             hex_str = " ".join(f"{b:02x}" for b in pkt)
             if conn.mode == "evdev":
-                g_keys, m_keys = parse_evdev_event(pkt)
+                g_keys, m_keys, lcd_keys = parse_evdev_event_full(pkt)
             else:
                 g_keys, m_keys = parser.feed(pkt)
+                lcd_keys = []
             decoded = []
             if g_keys:
                 decoded.append("G=" + ",".join(g_keys))
             if m_keys:
                 decoded.append("M=" + ",".join(m_keys))
+            if lcd_keys:
+                decoded.append("LCD=" + ",".join(lcd_keys))
             suffix = f"  -> {' '.join(decoded)}" if decoded else ""
             if conn.mode != "evdev" or decoded:
                 print(f"[{time.strftime('%H:%M:%S')}] {hex_str}{suffix}", flush=True)

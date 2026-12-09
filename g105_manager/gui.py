@@ -14,7 +14,7 @@ import time
 from typing import Dict, Optional
 
 from PyQt5.QtCore import QObject, Qt, QTimer, pyqtSignal
-from PyQt5.QtGui import QCloseEvent, QFont, QPalette
+from PyQt5.QtGui import QCloseEvent, QFont, QImage, QPalette, QPixmap
 from PyQt5.QtWidgets import (
     QAction,
     QActionGroup,
@@ -24,6 +24,7 @@ from PyQt5.QtWidgets import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
+    QDoubleSpinBox,
     QFileDialog,
     QFrame,
     QGridLayout,
@@ -38,6 +39,7 @@ from PyQt5.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QSlider,
     QSpinBox,
     QStackedWidget,
     QSystemTrayIcon,
@@ -66,6 +68,16 @@ from .config import (
     PROFILES,
     ConfigManager,
 )
+from .g15_lcd import (
+    LCD_HEIGHT,
+    LCD_PAGE_CLOCK,
+    LCD_PAGE_PROFILE,
+    LCD_PAGE_SYSTEM,
+    LCD_WIDTH,
+    G15LcdController,
+    get_g15_backlight,
+    set_g15_backlight,
+)
 from .hid_device import (
     G105BackgroundListener,
     discover_g105_interfaces,
@@ -77,13 +89,15 @@ logger = logging.getLogger(__name__)
 
 
 class ListenerBridge(QObject):
-    """Thread-safe Qt signal bridge from the background HID listener to the GUI thread."""
+    """Thread-safe Qt signal bridge from background HID/LCD threads to the GUI thread."""
 
     g_key_pressed = pyqtSignal(str)
     m_key_pressed = pyqtSignal(str)
+    lcd_key_pressed = pyqtSignal(str)
     status_changed = pyqtSignal(bool, str)
     raw_packet_received = pyqtSignal(bytes)
     action_feedback = pyqtSignal(bool, str)
+    lcd_preview_updated = pyqtSignal(bytes, str)
 
 
 class HidDiagnosticsDialog(QDialog):
@@ -409,18 +423,26 @@ class G105MainWindow(QMainWindow):
         self.bridge = ListenerBridge()
         self.bridge.g_key_pressed.connect(self._on_hardware_g_key)
         self.bridge.m_key_pressed.connect(self._on_hardware_m_key)
+        self.bridge.lcd_key_pressed.connect(self._on_hardware_lcd_key)
         self.bridge.status_changed.connect(self._on_connection_status)
         self.bridge.raw_packet_received.connect(self._on_raw_packet)
         self.bridge.action_feedback.connect(self._on_action_feedback)
+        self.bridge.lcd_preview_updated.connect(self._on_lcd_preview_updated)
 
         self.executor = ActionExecutor(
             qt_set_clipboard=self._qt_set_clipboard,
             qt_get_clipboard=self._qt_get_clipboard,
         )
 
+        self.lcd_controller = G15LcdController(
+            get_config=lambda: self.cfg.data,
+            on_preview_frame=self.bridge.lcd_preview_updated.emit,
+        )
+
         self.listener = G105BackgroundListener(
             on_g_key=self.bridge.g_key_pressed.emit,
             on_m_key=self.bridge.m_key_pressed.emit,
+            on_lcd_key=self.bridge.lcd_key_pressed.emit,
             on_status_change=self.bridge.status_changed.emit,
             on_raw_packet=self.bridge.raw_packet_received.emit,
             get_active_profile=lambda: self.cfg.active_profile,
@@ -435,6 +457,7 @@ class G105MainWindow(QMainWindow):
         self._build_tray()
         self._load_active_profile_into_ui()
         self._load_settings_into_ui()
+        self._load_lcd_settings_into_ui()
         self._refresh_icons()
 
         # Debounced auto-save timer (saves cleanly 600ms after edits)
@@ -443,8 +466,9 @@ class G105MainWindow(QMainWindow):
         self._autosave_timer.setInterval(600)
         self._autosave_timer.timeout.connect(self._save_config)
 
-        # Start HID background listener
+        # Start HID background listener & G15 LCD controller
         self.listener.start()
+        self.lcd_controller.start()
 
     def _qt_set_clipboard(self, text: str) -> None:
         cb = QApplication.clipboard()
@@ -601,7 +625,10 @@ class G105MainWindow(QMainWindow):
         keys_outer.addWidget(scroll, stretch=1)
         tabs.addTab(keys_container, "G-Tasten (G1–G6)")
 
-        # Tab 2: Settings
+        # Tab 2: G15 LCD Display
+        tabs.addTab(self._build_lcd_tab(), "G15 LCD-Display")
+
+        # Tab 3: Settings
         settings_page = QWidget()
         settings_layout = QVBoxLayout(settings_page)
         settings_layout.setContentsMargins(20, 18, 20, 18)
@@ -704,6 +731,173 @@ class G105MainWindow(QMainWindow):
 
         main_layout.addWidget(footer)
 
+    def _build_lcd_tab(self) -> QWidget:
+        """Build the G15 160x43 LCD configuration & live preview tab."""
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(20, 16, 20, 16)
+        layout.setSpacing(14)
+
+        # Live Preview card
+        preview_group = QGroupBox("Live-Vorschau (Logitech G15 – 160×43 Pixel)")
+        preview_layout = QVBoxLayout(preview_group)
+        preview_layout.setSpacing(10)
+
+        preview_row = QHBoxLayout()
+        preview_row.setSpacing(14)
+
+        self.lcd_preview_lbl = QLabel("Warte auf Vorschau…")
+        self.lcd_preview_lbl.setFixedSize(LCD_WIDTH * 2 + 8, LCD_HEIGHT * 2 + 8)
+        self.lcd_preview_lbl.setAlignment(Qt.AlignCenter)
+        self.lcd_preview_lbl.setStyleSheet(
+            "background-color: #140E06; border: 3px solid #374151; border-radius: 6px;"
+        )
+        preview_row.addWidget(self.lcd_preview_lbl)
+
+        ctrl_col = QVBoxLayout()
+        ctrl_col.setSpacing(6)
+        self.lcd_page_lbl = QLabel("Aktuelle Ansicht: <b>System-Monitor</b>")
+        ctrl_col.addWidget(self.lcd_page_lbl)
+
+        btn_row = QHBoxLayout()
+        btn_prev = QPushButton("◀ Vorherige")
+        btn_prev.clicked.connect(lambda: self._on_hardware_lcd_key("LCD2"))
+        btn_row.addWidget(btn_prev)
+
+        btn_next = QPushButton("Nächste ▶")
+        btn_next.clicked.connect(lambda: self._on_hardware_lcd_key("LCD1"))
+        btn_row.addWidget(btn_next)
+        ctrl_col.addLayout(btn_row)
+
+        btn_vol = QPushButton("Lautstärke-Balken testen (2s)")
+        btn_vol.clicked.connect(lambda: self.lcd_controller.trigger_volume_overlay())
+        ctrl_col.addWidget(btn_vol)
+
+        hint = QLabel(
+            "Tipp: Mit der runden Taste links neben dem G15-Display schaltest du "
+            "direkt an der Tastatur durch alle aktivierten Ansichten."
+        )
+        hint.setWordWrap(True)
+        hint.setObjectName("MutedHint")
+        ctrl_col.addWidget(hint)
+        ctrl_col.addStretch(1)
+
+        preview_row.addLayout(ctrl_col, stretch=1)
+        preview_layout.addLayout(preview_row)
+        layout.addWidget(preview_group)
+
+        # General & Overlays
+        gen_group = QGroupBox("Allgemein & Automatische Einblendungen (Overlays)")
+        gen_grid = QGridLayout(gen_group)
+        gen_grid.setSpacing(8)
+
+        self.chk_lcd_enabled = QCheckBox("G15 LCD-Display aktivieren")
+        self.chk_lcd_enabled.stateChanged.connect(self._on_lcd_settings_changed)
+        gen_grid.addWidget(self.chk_lcd_enabled, 0, 0)
+
+        self.chk_lcd_invert = QCheckBox("Display invertieren (heller Hintergrund)")
+        self.chk_lcd_invert.stateChanged.connect(self._on_lcd_settings_changed)
+        gen_grid.addWidget(self.chk_lcd_invert, 0, 1)
+
+        self.chk_lcd_vol_overlay = QCheckBox(
+            "Lautstärke-Balken bei Änderung automatisch einblenden (synchron mit System)"
+        )
+        self.chk_lcd_vol_overlay.stateChanged.connect(self._on_lcd_settings_changed)
+        gen_grid.addWidget(self.chk_lcd_vol_overlay, 1, 0, 1, 2)
+
+        vol_dur_row = QHBoxLayout()
+        vol_dur_row.addWidget(QLabel("Anzeigedauer Lautstärke-Balken:"))
+        self.spin_vol_sec = QDoubleSpinBox()
+        self.spin_vol_sec.setRange(0.5, 10.0)
+        self.spin_vol_sec.setSingleStep(0.5)
+        self.spin_vol_sec.setDecimals(1)
+        self.spin_vol_sec.setSuffix(" s")
+        self.spin_vol_sec.valueChanged.connect(self._on_lcd_settings_changed)
+        vol_dur_row.addWidget(self.spin_vol_sec)
+        vol_dur_row.addStretch(1)
+        gen_grid.addLayout(vol_dur_row, 2, 0, 1, 2)
+
+        self.chk_lcd_gkey_overlay = QCheckBox(
+            "G-Tasten-Aktion beim Auslösen kurz auf dem Display anzeigen"
+        )
+        self.chk_lcd_gkey_overlay.stateChanged.connect(self._on_lcd_settings_changed)
+        gen_grid.addWidget(self.chk_lcd_gkey_overlay, 3, 0, 1, 2)
+        layout.addWidget(gen_group)
+
+        # Two side-by-side groups: Switchable Pages & System-Monitor widgets
+        split_row = QHBoxLayout()
+        split_row.setSpacing(12)
+
+        pages_group = QGroupBox("Durchschaltbare Ansichten (Display-Taste)")
+        pages_layout = QVBoxLayout(pages_group)
+        pages_layout.setSpacing(6)
+        self.chk_page_system = QCheckBox("System-Monitor (G15_Display-Layout)")
+        self.chk_page_profile = QCheckBox("Profil & G1–G6 Übersicht")
+        self.chk_page_clock = QCheckBox("Große Uhr & Datum")
+        for chk in (self.chk_page_system, self.chk_page_profile, self.chk_page_clock):
+            chk.stateChanged.connect(self._on_lcd_settings_changed)
+            pages_layout.addWidget(chk)
+        pages_layout.addStretch(1)
+        split_row.addWidget(pages_group, stretch=1)
+
+        widgets_group = QGroupBox("System-Monitor-Elemente (einzeln schaltbar)")
+        widgets_grid = QGridLayout(widgets_group)
+        widgets_grid.setSpacing(6)
+        self.lcd_widget_checks: Dict[str, QCheckBox] = {
+            "clock": QCheckBox("Uhrzeit"),
+            "cpu_freq": QCheckBox("CPU-Frequenz"),
+            "cpu_bars": QCheckBox("CPU-Kern-Balken"),
+            "cpu_temp": QCheckBox("CPU-Temperatur"),
+            "gpu": QCheckBox("GPU-Temp / Auslastung"),
+            "ram": QCheckBox("RAM-% & Balken"),
+            "network": QCheckBox("Netzwerk Up / Down"),
+        }
+        for idx, chk in enumerate(self.lcd_widget_checks.values()):
+            chk.stateChanged.connect(self._on_lcd_settings_changed)
+            widgets_grid.addWidget(chk, idx // 2, idx % 2)
+        split_row.addWidget(widgets_group, stretch=1)
+        layout.addLayout(split_row)
+
+        # Backlight controls (G15 LEDs)
+        bl_group = QGroupBox("G15 Beleuchtung (Helligkeit)")
+        bl_grid = QGridLayout(bl_group)
+        bl_grid.setSpacing(10)
+
+        bl_grid.addWidget(QLabel("LCD-Helligkeit:"), 0, 0)
+        self.slider_lcd_bl = QSlider(Qt.Horizontal)
+        self.slider_lcd_bl.setRange(0, 2)
+        self.slider_lcd_bl.setTickInterval(1)
+        self.slider_lcd_bl.setTickPosition(QSlider.TicksBelow)
+        self.slider_lcd_bl.valueChanged.connect(
+            lambda val: self._on_backlight_changed("lcd", val)
+        )
+        bl_grid.addWidget(self.slider_lcd_bl, 0, 1)
+        self.lbl_lcd_bl = QLabel("Hell")
+        self.lbl_lcd_bl.setMinimumWidth(48)
+        bl_grid.addWidget(self.lbl_lcd_bl, 0, 2)
+
+        bl_grid.addWidget(QLabel("Tastatur-Helligkeit:"), 1, 0)
+        self.slider_kbd_bl = QSlider(Qt.Horizontal)
+        self.slider_kbd_bl.setRange(0, 2)
+        self.slider_kbd_bl.setTickInterval(1)
+        self.slider_kbd_bl.setTickPosition(QSlider.TicksBelow)
+        self.slider_kbd_bl.valueChanged.connect(
+            lambda val: self._on_backlight_changed("kbd", val)
+        )
+        bl_grid.addWidget(self.slider_kbd_bl, 1, 1)
+        self.lbl_kbd_bl = QLabel("Hell")
+        self.lbl_kbd_bl.setMinimumWidth(48)
+        bl_grid.addWidget(self.lbl_kbd_bl, 1, 2)
+        layout.addWidget(bl_group)
+
+        layout.addStretch(1)
+        scroll.setWidget(page)
+        return scroll
+
     def _build_tray(self) -> None:
         self.tray_icon = QSystemTrayIcon(self)
         self.tray_menu = QMenu()
@@ -733,6 +927,10 @@ class G105MainWindow(QMainWindow):
             self.tray_menu.addAction(act)
 
         self.tray_menu.addSeparator()
+
+        act_next_lcd = QAction("G15 LCD: Nächste Ansicht", self)
+        act_next_lcd.triggered.connect(lambda: self._on_hardware_lcd_key("LCD1"))
+        self.tray_menu.addAction(act_next_lcd)
 
         self.act_pause = QAction("Listener pausieren", self)
         self.act_pause.setCheckable(True)
@@ -804,12 +1002,108 @@ class G105MainWindow(QMainWindow):
             for w in widgets:
                 w.blockSignals(False)
 
+    def _load_lcd_settings_into_ui(self) -> None:
+        lcd = self.cfg.lcd
+        pages = lcd.get("pages", {})
+        sw = lcd.get("system_widgets", {})
+
+        all_widgets = [
+            self.chk_lcd_enabled,
+            self.chk_lcd_invert,
+            self.chk_lcd_vol_overlay,
+            self.spin_vol_sec,
+            self.chk_lcd_gkey_overlay,
+            self.chk_page_system,
+            self.chk_page_profile,
+            self.chk_page_clock,
+            self.slider_lcd_bl,
+            self.slider_kbd_bl,
+            *self.lcd_widget_checks.values(),
+        ]
+        for w in all_widgets:
+            w.blockSignals(True)
+        try:
+            self.chk_lcd_enabled.setChecked(bool(lcd.get("enabled", True)))
+            self.chk_lcd_invert.setChecked(bool(lcd.get("invert", False)))
+            self.chk_lcd_vol_overlay.setChecked(bool(lcd.get("volume_overlay", True)))
+            self.spin_vol_sec.setValue(float(lcd.get("volume_overlay_sec", 2.0)))
+            self.chk_lcd_gkey_overlay.setChecked(bool(lcd.get("gkey_overlay", True)))
+
+            self.chk_page_system.setChecked(bool(pages.get(LCD_PAGE_SYSTEM, True)))
+            self.chk_page_profile.setChecked(bool(pages.get(LCD_PAGE_PROFILE, True)))
+            self.chk_page_clock.setChecked(bool(pages.get(LCD_PAGE_CLOCK, True)))
+
+            for key, chk in self.lcd_widget_checks.items():
+                chk.setChecked(bool(sw.get(key, True)))
+
+            bl_names = {0: "Aus", 1: "Mittel", 2: "Hell"}
+            lcd_bl = get_g15_backlight("lcd")
+            if lcd_bl is not None:
+                self.slider_lcd_bl.setValue(lcd_bl[0])
+                self.lbl_lcd_bl.setText(bl_names.get(lcd_bl[0], str(lcd_bl[0])))
+            kbd_bl = get_g15_backlight("kbd")
+            if kbd_bl is not None:
+                self.slider_kbd_bl.setValue(kbd_bl[0])
+                self.lbl_kbd_bl.setText(bl_names.get(kbd_bl[0], str(kbd_bl[0])))
+        finally:
+            for w in all_widgets:
+                w.blockSignals(False)
+
+    def _on_lcd_settings_changed(self) -> None:
+        lcd = self.cfg.lcd
+        lcd["enabled"] = self.chk_lcd_enabled.isChecked()
+        lcd["invert"] = self.chk_lcd_invert.isChecked()
+        lcd["volume_overlay"] = self.chk_lcd_vol_overlay.isChecked()
+        lcd["volume_overlay_sec"] = round(self.spin_vol_sec.value(), 1)
+        lcd["gkey_overlay"] = self.chk_lcd_gkey_overlay.isChecked()
+
+        lcd["pages"][LCD_PAGE_SYSTEM] = self.chk_page_system.isChecked()
+        lcd["pages"][LCD_PAGE_PROFILE] = self.chk_page_profile.isChecked()
+        lcd["pages"][LCD_PAGE_CLOCK] = self.chk_page_clock.isChecked()
+
+        for key, chk in self.lcd_widget_checks.items():
+            lcd["system_widgets"][key] = chk.isChecked()
+
+        self._dirty = True
+        self._autosave_timer.start()
+        self.lcd_controller.request_redraw()
+
+    def _on_backlight_changed(self, kind: str, level: int) -> None:
+        bl_names = {0: "Aus", 1: "Mittel", 2: "Hell"}
+        label = bl_names.get(level, str(level))
+        if kind == "lcd":
+            self.lbl_lcd_bl.setText(label)
+        else:
+            self.lbl_kbd_bl.setText(label)
+        ok = set_g15_backlight(kind, level)
+        if not ok:
+            self.feedback_lbl.setText(
+                "Helligkeit konnte nicht gesetzt werden (udev-Regel via ./install.sh aktualisieren)."
+            )
+
+    def _on_hardware_lcd_key(self, btn_name: str) -> None:
+        note = self.lcd_controller.handle_lcd_button(btn_name)
+        if note:
+            self.feedback_lbl.setText(note)
+
+    def _on_lcd_preview_updated(self, rgb_bytes: bytes, title: str) -> None:
+        img = QImage(rgb_bytes, LCD_WIDTH, LCD_HEIGHT, LCD_WIDTH * 3, QImage.Format_RGB888)
+        pix = QPixmap.fromImage(img.copy()).scaled(
+            LCD_WIDTH * 2,
+            LCD_HEIGHT * 2,
+            Qt.IgnoreAspectRatio,
+            Qt.FastTransformation,
+        )
+        self.lcd_preview_lbl.setPixmap(pix)
+        self.lcd_page_lbl.setText(f"Aktuelle Ansicht: <b>{title}</b>")
+
     def _on_card_changed(self, g_key: str) -> None:
         prof = self.cfg.active_profile
         self.cfg.set_binding(prof, g_key, self.key_cards[g_key].get_binding())
         self._dirty = True
         self.feedback_lbl.setText("Änderungen werden gespeichert…")
         self._autosave_timer.start()
+        self.lcd_controller.request_redraw()
 
     def _on_settings_changed(self) -> None:
         s = self.cfg.settings
@@ -849,6 +1143,8 @@ class G105MainWindow(QMainWindow):
         if self.cfg.settings.get("sync_m_leds", True):
             self.listener.sync_profile_led(profile)
 
+        self.lcd_controller.request_redraw()
+
         if changed:
             self._save_config()
             if from_hardware and self.cfg.settings.get("show_notifications", True):
@@ -864,6 +1160,10 @@ class G105MainWindow(QMainWindow):
         prof = self.cfg.active_profile
         binding = self.cfg.get_binding(prof, g_key)
         settings = dict(self.cfg.settings)
+        detail = binding.get("label") or binding.get("command") or (
+            "Text eingefügt" if binding.get("type") == ACTION_TEXT else "Nicht belegt"
+        )
+        self.lcd_controller.trigger_gkey_overlay(f"PROFIL {prof} · {g_key}", str(detail))
         self._run_binding_async(f"{prof}/{g_key}", binding, settings, delay_s=0.0)
 
     def _on_test_key(self, g_key: str) -> None:
@@ -985,5 +1285,6 @@ class G105MainWindow(QMainWindow):
     def _shutdown(self) -> None:
         self._autosave_timer.stop()
         self.listener.stop()
+        self.lcd_controller.stop()
         self.executor.close()
         self.tray_icon.hide()

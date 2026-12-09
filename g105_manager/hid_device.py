@@ -78,16 +78,21 @@ M_LED_MASKS = {
 # Linux input-event-codes.h constants emitted by kernel `hid-lg-g15`
 EV_KEY = 0x01
 EVDEV_KEY_MAP = {
-    0x290: ("G", "G1"),  # KEY_MACRO1
-    0x291: ("G", "G2"),  # KEY_MACRO2
-    0x292: ("G", "G3"),  # KEY_MACRO3
-    0x293: ("G", "G4"),  # KEY_MACRO4
-    0x294: ("G", "G5"),  # KEY_MACRO5
-    0x295: ("G", "G6"),  # KEY_MACRO6
-    0x2B3: ("M", "M1"),  # KEY_MACRO_PRESET1
-    0x2B4: ("M", "M2"),  # KEY_MACRO_PRESET2
-    0x2B5: ("M", "M3"),  # KEY_MACRO_PRESET3
-    0x2B0: ("M", "MR"),  # KEY_MACRO_RECORD_START
+    0x290: ("G", "G1"),      # KEY_MACRO1
+    0x291: ("G", "G2"),      # KEY_MACRO2
+    0x292: ("G", "G3"),      # KEY_MACRO3
+    0x293: ("G", "G4"),      # KEY_MACRO4
+    0x294: ("G", "G5"),      # KEY_MACRO5
+    0x295: ("G", "G6"),      # KEY_MACRO6
+    0x2B3: ("M", "M1"),      # KEY_MACRO_PRESET1
+    0x2B4: ("M", "M2"),      # KEY_MACRO_PRESET2
+    0x2B5: ("M", "M3"),      # KEY_MACRO_PRESET3
+    0x2B0: ("M", "MR"),      # KEY_MACRO_RECORD_START
+    0x2B8: ("LCD", "LCD1"),  # KEY_KBD_LCD_MENU1 (round switch button next to display)
+    0x2B9: ("LCD", "LCD2"),  # KEY_KBD_LCD_MENU2
+    0x2BA: ("LCD", "LCD3"),  # KEY_KBD_LCD_MENU3
+    0x2BB: ("LCD", "LCD4"),  # KEY_KBD_LCD_MENU4
+    0x2BC: ("LCD", "LCD5"),  # KEY_KBD_LCD_MENU5
 }
 
 # struct input_event on 64-bit Linux: long tv_sec, long tv_usec, uint16 type, uint16 code, int32 value
@@ -414,18 +419,28 @@ class G105ReportParser:
         return pressed_g, pressed_m
 
 
-def parse_evdev_event(raw: bytes) -> Tuple[List[str], List[str]]:
-    """Decode a single Linux input_event struct from `hid-lg-g15` evdev."""
+def parse_evdev_event_full(raw: bytes) -> Tuple[List[str], List[str], List[str]]:
+    """Decode a single Linux input_event struct from `hid-lg-g15` evdev into (g, m, lcd)."""
     if len(raw) < _INPUT_EVENT_SIZE:
-        return [], []
+        return [], [], []
     _, _, ev_type, code, value = struct.unpack(_INPUT_EVENT_FMT, raw[:_INPUT_EVENT_SIZE])
     if ev_type != EV_KEY or value != 1:  # press edge only
-        return [], []
+        return [], [], []
     mapped = EVDEV_KEY_MAP.get(code)
     if not mapped:
-        return [], []
+        return [], [], []
     kind, name = mapped
-    return ([name], []) if kind == "G" else ([], [name])
+    if kind == "G":
+        return [name], [], []
+    if kind == "M":
+        return [], [name], []
+    return [], [], [name]
+
+
+def parse_evdev_event(raw: bytes) -> Tuple[List[str], List[str]]:
+    """Backwards-compatible wrapper returning (g_keys, m_keys)."""
+    g_keys, m_keys, _ = parse_evdev_event_full(raw)
+    return g_keys, m_keys
 
 
 class G105HidConnection:
@@ -656,6 +671,7 @@ class G105BackgroundListener:
         on_m_key: Callable[[str], None],
         on_status_change: Callable[[bool, str], None],
         on_raw_packet: Optional[Callable[[bytes], None]] = None,
+        on_lcd_key: Optional[Callable[[str], None]] = None,
         get_active_profile: Optional[Callable[[], str]] = None,
         should_unbind_f_keys: Optional[Callable[[], bool]] = None,
         should_sync_leds: Optional[Callable[[], bool]] = None,
@@ -665,6 +681,7 @@ class G105BackgroundListener:
         self._on_m_key = on_m_key
         self._on_status_change = on_status_change
         self._on_raw_packet = on_raw_packet
+        self._on_lcd_key = on_lcd_key
         self._get_active_profile = get_active_profile
         self._should_unbind_f_keys = should_unbind_f_keys
         self._should_sync_leds = should_sync_leds
@@ -772,13 +789,21 @@ class G105BackgroundListener:
                     except Exception:
                         pass
 
+                pressed_lcd: List[str] = []
                 if mode == "evdev":
-                    pressed_g, pressed_m = parse_evdev_event(packet)
+                    pressed_g, pressed_m, pressed_lcd = parse_evdev_event_full(packet)
                 else:
                     pressed_g, pressed_m = self._parser.feed(packet)
 
                 if self._paused.is_set():
                     continue
+
+                for lcd_key in pressed_lcd:
+                    if self._on_lcd_key is not None:
+                        try:
+                            self._on_lcd_key(lcd_key)
+                        except Exception:
+                            logger.exception("Error handling %s", lcd_key)
 
                 for m_key in pressed_m:
                     if m_key in ("M1", "M2", "M3"):
