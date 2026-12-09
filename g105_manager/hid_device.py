@@ -78,6 +78,7 @@ M_LED_MASKS = {
     "M2": 0x02,
     "M3": 0x04,
 }
+G105_MR_LED_MASK = 0x08
 G105_ALL_LEDS_MASK = 0x0F  # M1 (0x01) | M2 (0x02) | M3 (0x04) | MR (0x08)
 
 # Linux input-event-codes.h constants emitted by kernel `hid-lg-g15` (G15 v1/v2 & G510)
@@ -623,15 +624,28 @@ class G105HidConnection:
         report = bytes([FEATURE_REPORT_UNBIND_GKEYS] + [0x00] * (FEATURE_REPORT_UNBIND_GKEYS_SIZE - 1))
         return self.send_feature_report(report)
 
-    def set_profile_led(self, profile: str) -> bool:
-        """Update the M1/M2/M3 indicator LED on G105 (HID feature) or G15/G510 (sysfs LEDs)."""
-        if self.product_id in EVDEV_LG_G15_PIDS:
-            return self._set_g15_sysfs_led(profile)
+    def set_profile_led(self, profile: str, mr_on: bool = False) -> bool:
+        """Update the M1/M2/M3 (and optional MR) indicator LED on G105 or G15/G510."""
+        if self.product_id in EVDEV_LG_G15_PIDS or self._has_g15_sysfs_leds():
+            ok_m = self._set_g15_sysfs_led(profile)
+            ok_mr = self._set_g15_mr_sysfs_led(mr_on)
+            return ok_m or ok_mr
 
-        mask = M_LED_MASKS.get(profile)
-        if mask is None:
-            return False
+        mask = M_LED_MASKS.get(profile, 0)
+        if mr_on:
+            mask |= G105_MR_LED_MASK
         return self.send_feature_report(bytes([FEATURE_REPORT_M_LEDS, mask]))
+
+    @staticmethod
+    def _set_g15_mr_sysfs_led(mr_on: bool) -> bool:
+        mr_file = Path("/sys/class/leds/g15::macro_record/brightness")
+        if not mr_file.is_file():
+            return False
+        try:
+            mr_file.write_text("1" if mr_on else "0", encoding="utf-8")
+            return True
+        except OSError:
+            return False
 
     def set_all_leds(self, on: bool) -> Tuple[bool, List[str], List[str]]:
         """Turn all addressable keyboard LEDs (M1, M2, M3, MR + G15/G510 backlights) on/off.
@@ -789,6 +803,7 @@ class G105BackgroundListener:
         on_status_change: Callable[[bool, str], None],
         on_raw_packet: Optional[Callable[[bytes], None]] = None,
         on_lcd_key: Optional[Callable[[str], None]] = None,
+        on_mr_key: Optional[Callable[[], None]] = None,
         get_active_profile: Optional[Callable[[], str]] = None,
         should_unbind_f_keys: Optional[Callable[[], bool]] = None,
         should_sync_leds: Optional[Callable[[], bool]] = None,
@@ -799,6 +814,7 @@ class G105BackgroundListener:
         self._on_status_change = on_status_change
         self._on_raw_packet = on_raw_packet
         self._on_lcd_key = on_lcd_key
+        self._on_mr_key = on_mr_key
         self._get_active_profile = get_active_profile
         self._should_unbind_f_keys = should_unbind_f_keys
         self._should_sync_leds = should_sync_leds
@@ -826,12 +842,25 @@ class G105BackgroundListener:
         else:
             self._paused.clear()
 
-    def sync_profile_led(self, profile: str) -> bool:
+    def sync_profile_led(self, profile: str, mr_on: bool = False) -> bool:
         with self._conn_lock:
             if self._conn.is_open:
-                return self._conn.set_profile_led(profile)
+                return self._conn.set_profile_led(profile, mr_on=mr_on)
             if G105HidConnection._has_g15_sysfs_leds():
-                return G105HidConnection._set_g15_sysfs_led(profile)
+                ok_m = G105HidConnection._set_g15_sysfs_led(profile)
+                ok_mr = G105HidConnection._set_g15_mr_sysfs_led(mr_on)
+                return ok_m or ok_mr
+        return False
+
+    def set_mr_led(self, mr_on: bool, active_profile: str) -> bool:
+        """Turn MR indicator LED on/off while keeping active_profile M1/M2/M3 LED lit."""
+        with self._conn_lock:
+            if G105HidConnection._has_g15_sysfs_leds():
+                return G105HidConnection._set_g15_mr_sysfs_led(mr_on)
+            if self._conn.is_open:
+                sync_m = bool(self._should_sync_leds and self._should_sync_leds())
+                prof = active_profile if sync_m else ""
+                return self._conn.set_profile_led(prof, mr_on=mr_on)
         return False
 
     def start_led_test(self) -> Tuple[bool, List[str], List[str], Dict[str, str]]:
@@ -954,7 +983,13 @@ class G105BackgroundListener:
                             logger.exception("Error handling %s", lcd_key)
 
                 for m_key in pressed_m:
-                    if m_key in ("M1", "M2", "M3"):
+                    if m_key == "MR":
+                        if self._on_mr_key is not None:
+                            try:
+                                self._on_mr_key()
+                            except Exception:
+                                logger.exception("Error handling MR")
+                    elif m_key in ("M1", "M2", "M3"):
                         try:
                             self._on_m_key(m_key)
                         except Exception:

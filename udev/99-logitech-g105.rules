@@ -36,5 +36,8 @@ SUBSYSTEM=="usb", ATTR{idVendor}=="046d", ATTR{idProduct}=="c22e", MODE="0660", 
 # --- G15 / G510 Status-, LCD- & Hintergrund-LEDs (nur Anzeige-LEDs, keine Eingabedaten) ---
 ACTION=="add|change", SUBSYSTEM=="leds", KERNEL=="g15::macro_preset*|g15::macro_record|g15::lcd_backlight|g15::kbd_backlight|g15::m*", RUN+="/bin/chmod 0666 /sys/class/leds/%k/brightness"
 
-# --- Wayland (Zorin OS / GNOME): uaccess-Zugriff auf /dev/uinput für Strg+V-Texteinfügung ---
+# --- Logitech Standard-Tastatur-Events (uaccess NUR für aktiven Desktop-Benutzer zur MR-Makro-Aufnahme) ---
+KERNEL=="event*", SUBSYSTEM=="input", ATTRS{id/vendor}=="046d", ATTRS{id/product}=="c248|c226|c221|c222|c22d|c22e", MODE="0660", TAG+="uaccess"
+
+# --- Wayland (Zorin OS / GNOME): uaccess-Zugriff auf /dev/uinput für Strg+V & Makro-Wiedergabe ---
 KERNEL=="uinput", SUBSYSTEM=="misc", MODE="0660", TAG+="uaccess", OPTIONS+="static_node=uinput"

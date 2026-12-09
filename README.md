@@ -27,6 +27,7 @@ Optimized for **Zorin OS, Ubuntu, Linux Mint, Debian** and other Linux desktops 
 - **Per-Key Actions (`G1`–`G6` / `G1`–`G18`)**:
   - **Launch Program**: Cross-distro standard presets (Default Browser, Email, Calculator, Writer, Calc, Show Desktop, File Manager, Terminal, Text Editor, System Settings across GNOME/Zorin, KDE, XFCE, Cinnamon, MATE & Flatpak), plus an **Installed Apps picker** and file browser.
   - **Insert Text**: Multiline text editor with full Unicode / special character support (`äöüÄÖÜß`), using clipboard + `Ctrl+V` (or `Ctrl+Shift+V` for terminals) via a virtual kernel keyboard (`/dev/uinput`) on Wayland and `xdotool` on X11, with optional clipboard restoration.
+  - **Live Hardware `MR` Macro Recording & GUI Recorder**: Authentic Logitech `MR` workflow — press **`MR`** (MR LED lights up solid) → press **`G1`–`G18`** (MR LED blinks while recording your keystrokes) → press **`MR`** (macro is saved, MR LED stays solid so you can record the next G-key right away, or press **`MR`** once more to turn it off and exit). Recorded shortcuts/sequences are clearly displayed in the GUI (with optional original timing playback and an in-window recorder) and replayed natively via `/dev/uinput`.
 - **160×43 LCD Display (G15 / G510)** — directly via `/dev/hidraw*`, no `g15daemon` required:
   - **Round button left of the display (`LCD1`)**: Cycles through all enabled LCD views:
     - *System Monitor* (Clock, CPU frequency, per-core CPU bars, CPU temp, GPU temp/usage, RAM % & bar, Network Up/Down with selectable network interface — every widget individually toggleable)
@@ -43,8 +44,8 @@ Optimized for **Zorin OS, Ubuntu, Linux Mint, Debian** and other Linux desktops 
 ### Installation (Zorin OS / Ubuntu / Linux Mint / Debian)
 
 #### Option 1 – Easiest: Prebuilt `.deb` Package (no `git`, no build tools required)
-1. Download **`g105-manager_1.2.4_all.deb`** (~60 KB) from the [GitHub Releases](https://github.com/itseogo/g105-manager/releases/latest) page.
-2. **Double-click** the `.deb` file to install via Software Center *(or run `sudo apt install ./g105-manager_1.2.4_all.deb` in a terminal)*.
+1. Download **`g105-manager_1.3.0_all.deb`** (~65 KB) from the [GitHub Releases](https://github.com/itseogo/g105-manager/releases/latest) page.
+2. **Double-click** the `.deb` file to install via Software Center *(or run `sudo apt install ./g105-manager_1.3.0_all.deb` in a terminal)*.
 3. Done! `udev` rules, permissions, and the application menu entry are configured automatically. You can enable **Autostart** directly inside the app under *Settings*.
 
 #### Option 2 – From Git Repository
@@ -103,6 +104,7 @@ Optimiert für **Zorin OS, Ubuntu, Linux Mint, Debian** und weitere Linux-Deskto
 - **Belegung der Tasten G1–G6 bzw. G1–G18** pro Profil:
   - **Programm starten**: distributionsübergreifende Vorwahl für Standard-Browser, E-Mail, Taschenrechner, Schreib-/Tabellenprogramm, Desktop-Ansicht, Dateimanager, Terminal, Texteditor & Einstellungen (GNOME/Zorin, KDE, XFCE, Cinnamon, MATE & Flatpak) – plus **„App wählen…“**-Dialog für alle installierten Linux-Programme und Datei-Auswahl.
   - **Text einfügen**: mehrzeiliges Textfeld mit voller Unterstützung für Umlaute (`äöüÄÖÜß`) und Sonderzeichen über *Zwischenablage + Strg+V* (bzw. *Strg+Umschalt+V* für Terminals) via `/dev/uinput` unter Wayland sowie `xdotool` unter X11/XWayland, inkl. optionaler Wiederherstellung der Zwischenablage.
+  - **Live-Makro-Aufnahme über die `MR`-Taste & in der GUI**: Originalgetreuer Logitech-Workflow – **`MR`** drücken (`MR`-LED leuchtet dauerhaft) → gewünschte **`G`-Taste** drücken (`MR`-LED blinkt während der Tastatur-Aufnahme) → **`MR`** drücken (Makro wird gespeichert, `MR`-LED leuchtet wieder dauerhaft für die nächste G-Taste; erneutes Drücken auf **`MR`** schaltet die LED aus und beendet den Aufnahmemodus). Gespeicherte Tastenkombinationen werden in der GUI klar lesbar angezeigt (inkl. optionaler Original-Zeitabstände & Fenster-Aufnahme) und über `/dev/uinput` abgespielt.
 - **G15 / G510 160×43 LCD-Display** – direkt über `/dev/hidraw*` ohne `g15daemon`:
   - **Runde Taste links neben dem Display (`LCD1`)**: schaltet durch alle aktivierten Display-Menüs (jede Ansicht einzeln aktivier-/deaktivierbar):
     - *System-Monitor* (Uhrzeit, CPU-Frequenz, CPU-Kern-Balken, CPU-Temperatur, GPU-Temp/Auslastung, RAM-% & Balken, Netzwerk Up/Down mit wählbarer Netzwerkkarte – alle Elemente einzeln schaltbar)
@@ -119,8 +121,8 @@ Optimiert für **Zorin OS, Ubuntu, Linux Mint, Debian** und weitere Linux-Deskto
 ### Installation auf Zorin OS / Ubuntu / Linux Mint / Debian
 
 #### Option 1 – Am einfachsten: Fertiges `.deb`-Paket (kein `git`, keine Zusatz-Tools nötig!)
-1. Auf der [GitHub-Releases-Seite](https://github.com/itseogo/g105-manager/releases/latest) die Datei **`g105-manager_1.2.4_all.deb`** (~60 KB) herunterladen.
-2. **Doppelklick** auf die `.deb`-Datei im Dateimanager → **Installieren** *(oder im Terminal: `sudo apt install ./g105-manager_1.2.4_all.deb`)*.
+1. Auf der [GitHub-Releases-Seite](https://github.com/itseogo/g105-manager/releases/latest) die Datei **`g105-manager_1.3.0_all.deb`** (~65 KB) herunterladen.
+2. **Doppelklick** auf die `.deb`-Datei im Dateimanager → **Installieren** *(oder im Terminal: `sudo apt install ./g105-manager_1.3.0_all.deb`)*.
 3. Fertig! Die `udev`-Regeln, Rechte und der Startmenü-Eintrag werden vollautomatisch eingerichtet. Den **Autostart** kannst du anschließend direkt in der App unter *Einstellungen* per Häkchen aktivieren.
 
 #### Option 2 – Direkt aus dem Git-Repository

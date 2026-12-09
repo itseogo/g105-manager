@@ -39,7 +39,8 @@ def model_has_lcd(model: str, detected_pid: int | None = None) -> bool:
 ACTION_NONE = "none"
 ACTION_PROGRAM = "program"
 ACTION_TEXT = "text"
-VALID_ACTION_TYPES = (ACTION_NONE, ACTION_PROGRAM, ACTION_TEXT)
+ACTION_MACRO = "macro"
+VALID_ACTION_TYPES = (ACTION_NONE, ACTION_PROGRAM, ACTION_TEXT, ACTION_MACRO)
 
 PASTE_CLIPBOARD_CTRL_V = "clipboard_ctrl_v"
 PASTE_CLIPBOARD_CTRL_SHIFT_V = "clipboard_ctrl_shift_v"
@@ -66,7 +67,34 @@ def default_key_binding() -> Dict[str, Any]:
         "command": "",
         "text": "",
         "paste_mode": PASTE_CLIPBOARD_CTRL_V,
+        "macro_events": [],
+        "macro_use_delays": False,
     }
+
+
+def normalize_macro_events(raw_events: Any) -> list[Dict[str, Any]]:
+    """Validate and sanitize a list of recorded macro key events."""
+    if not isinstance(raw_events, list):
+        return []
+    cleaned: list[Dict[str, Any]] = []
+    for item in raw_events[:400]:
+        if not isinstance(item, dict):
+            continue
+        try:
+            code = int(item.get("code", 0))
+            delay_ms = max(0, min(5000, int(item.get("delay_ms", 0))))
+        except (TypeError, ValueError):
+            continue
+        if not (1 <= code <= 248):
+            continue
+        cleaned.append(
+            {
+                "code": code,
+                "down": bool(item.get("down", False)),
+                "delay_ms": delay_ms,
+            }
+        )
+    return cleaned
 
 
 def default_lcd_config() -> Dict[str, Any]:
@@ -198,6 +226,12 @@ def normalize_config(raw: Any) -> Dict[str, Any]:
                     if paste_mode in VALID_PASTE_MODES
                     else PASTE_CLIPBOARD_CTRL_V
                 )
+                binding["macro_events"] = normalize_macro_events(
+                    raw_binding.get("macro_events")
+                )
+                binding["macro_use_delays"] = bool(
+                    raw_binding.get("macro_use_delays", False)
+                )
                 cfg["profiles"][profile][g_key] = binding
 
     return cfg
@@ -286,6 +320,10 @@ class ConfigManager:
         normalized["paste_mode"] = (
             paste_mode if paste_mode in VALID_PASTE_MODES else PASTE_CLIPBOARD_CTRL_V
         )
+        normalized["macro_events"] = normalize_macro_events(
+            binding.get("macro_events")
+        )
+        normalized["macro_use_delays"] = bool(binding.get("macro_use_delays", False))
         self.data["profiles"][profile][g_key] = normalized
 
     def export_full_backup(self, dest_path: Path) -> Path:

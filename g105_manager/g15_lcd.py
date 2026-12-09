@@ -34,7 +34,15 @@ from . import (
     PID_G510_NO_AUDIO,
     VENDOR_ID,
 )
-from .config import ACTION_NONE, ACTION_PROGRAM, ACTION_TEXT, ALL_G_KEYS, g_keys_for_model
+from .config import (
+    ACTION_MACRO,
+    ACTION_NONE,
+    ACTION_PROGRAM,
+    ACTION_TEXT,
+    ALL_G_KEYS,
+    g_keys_for_model,
+)
+from .macro_recorder import format_macro_summary
 from .media import MediaController, MediaState
 from .sysstats import SystemStats, SystemStatsCollector, VolumeMonitor, read_system_volume
 
@@ -565,6 +573,7 @@ class G15LcdController:
         # Temporary overlays: (expiry_monotonic, payload)
         self._volume_overlay: Optional[Tuple[float, int, bool]] = None
         self._gkey_overlay: Optional[Tuple[float, str, str]] = None
+        self._mr_overlay: Optional[Tuple[str, str]] = None
 
     @property
     def current_page(self) -> str:
@@ -661,6 +670,12 @@ class G15LcdController:
             return
         with self._lock:
             self._gkey_overlay = (time.monotonic() + 1.5, title, detail)
+        self.request_redraw()
+
+    def set_mr_overlay(self, title: Optional[str], detail: Optional[str] = None) -> None:
+        """Show or clear persistent MR macro-recording instructions on the G15/G510 LCD."""
+        with self._lock:
+            self._mr_overlay = (title, detail or "") if title else None
         self.request_redraw()
 
     def _current_stopwatch_value(self, now: Optional[float] = None) -> float:
@@ -925,12 +940,19 @@ class G15LcdController:
                 self._gkey_overlay = None
                 gkey_ov = None
 
+            mr_ov = self._mr_overlay
+
             enabled = self.enabled_pages()
             if self._current_page not in enabled:
                 self._current_page = enabled[0]
             page = self._current_page
 
         canvas = LcdCanvas()
+
+        # Priority 0: Active MR Macro Recording Mode
+        if mr_ov is not None:
+            self._draw_gkey_overlay(canvas, mr_ov[0], mr_ov[1])
+            return canvas, mr_ov[0]
 
         # Priority 1: Live Volume Bar Overlay (auto-hides after 2 seconds)
         if vol_ov is not None:
@@ -1126,6 +1148,9 @@ class G15LcdController:
         if btype == ACTION_TEXT:
             txt = str(binding.get("text", "")).strip().splitlines()
             return txt[0] if txt else "Text"
+        if btype == ACTION_MACRO:
+            evs = binding.get("macro_events", [])
+            return format_macro_summary(evs, max_steps=2) if evs else "Makro"
         return "---"
 
     def _draw_clock_page(self, c: LcdCanvas, cfg: Dict[str, Any]) -> None:

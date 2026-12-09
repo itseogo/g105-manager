@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .config import (
+    ACTION_MACRO,
     ACTION_NONE,
     ACTION_PROGRAM,
     ACTION_TEXT,
@@ -30,6 +31,7 @@ from .config import (
     PASTE_CLIPBOARD_CTRL_V,
     PASTE_XDOTOOL_TYPE,
 )
+from .macro_recorder import format_macro_summary
 
 logger = logging.getLogger(__name__)
 
@@ -246,13 +248,7 @@ class UInputKeyboard:
             fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
             try:
                 fcntl.ioctl(fd, _UI_SET_EVBIT, _EV_KEY)
-                for key_code in (
-                    _KEY_LEFTCTRL,
-                    _KEY_LEFTSHIFT,
-                    _KEY_LEFTMETA,
-                    _KEY_V,
-                    _KEY_D,
-                ):
+                for key_code in range(1, 249):
                     fcntl.ioctl(fd, _UI_SET_KEYBIT, key_code)
                 # struct uinput_setup: bustype(BUS_USB=3), vid, pid, version, name[80], ff_effects_max
                 setup = struct.pack(
@@ -325,6 +321,50 @@ class UInputKeyboard:
     def send_show_desktop(self) -> bool:
         """Send Super+D (Show Desktop on Zorin OS / GNOME) via /dev/uinput."""
         return self.send_combo((_KEY_LEFTMETA, _KEY_D))
+
+    def play_macro_events(
+        self, events: List[Dict[str, Any]], use_delays: bool = False
+    ) -> bool:
+        """Replay a recorded sequence of Linux evdev key press/release events."""
+        if not events:
+            return False
+        with self._lock:
+            if not self._ensure_open():
+                return False
+            held: set[int] = set()
+            try:
+                for idx, ev in enumerate(events):
+                    code = int(ev.get("code", 0))
+                    if not (1 <= code <= 248):
+                        continue
+                    down = bool(ev.get("down", False))
+                    if idx > 0:
+                        if use_delays:
+                            delay_s = min(5.0, max(0.005, int(ev.get("delay_ms", 12)) / 1000.0))
+                        else:
+                            delay_s = 0.012
+                        time.sleep(delay_s)
+
+                    self._emit(_EV_KEY, code, 1 if down else 0)
+                    self._emit(_EV_SYN, _SYN_REPORT, 0)
+                    if down:
+                        held.add(code)
+                    else:
+                        held.discard(code)
+                return True
+            except OSError as exc:
+                logger.warning("uinput macro playback failed: %s", exc)
+                self.close()
+                return False
+            finally:
+                # Safety net: guarantee no modifier/key remains stuck down
+                if self._fd is not None and held:
+                    for code in list(held):
+                        try:
+                            self._emit(_EV_KEY, code, 0)
+                            self._emit(_EV_SYN, _SYN_REPORT, 0)
+                        except OSError:
+                            break
 
     def close(self) -> None:
         if self._fd is not None:
@@ -523,7 +563,27 @@ class ActionExecutor:
                 paste_delay_ms=int(settings.get("paste_delay_ms", 60)),
             )
 
+        if action_type == ACTION_MACRO:
+            return self.play_macro(
+                events=binding.get("macro_events", []),
+                use_delays=bool(binding.get("macro_use_delays", False)),
+            )
+
         return False, f"Unbekannter Aktionstyp: {action_type}"
+
+    def play_macro(
+        self, events: List[Dict[str, Any]], use_delays: bool = False
+    ) -> Tuple[bool, str]:
+        """Replay a recorded keyboard macro via /dev/uinput."""
+        if not events:
+            return False, "Kein Makro aufgezeichnet (bitte mit MR oder in der GUI aufnehmen)."
+        if self.uinput.play_macro_events(events, use_delays=use_delays):
+            summary = format_macro_summary(events, max_steps=5)
+            return True, f"Makro abgespielt: {summary}"
+        return (
+            False,
+            "Makro-Wiedergabe fehlgeschlagen (/dev/uinput nicht verfügbar – udev-Regel prüfen).",
+        )
 
     def launch_program(self, command: str) -> Tuple[bool, str]:
         """Start an application, command, or built-in preset (@browser/@mail/@show-desktop)."""

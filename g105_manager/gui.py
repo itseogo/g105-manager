@@ -15,7 +15,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from .qt_compat import (
     ALIGN_BOTTOM,
@@ -104,6 +104,7 @@ from .actions import (
     is_wayland_session,
 )
 from .config import (
+    ACTION_MACRO,
     ACTION_NONE,
     ACTION_PROGRAM,
     ACTION_TEXT,
@@ -114,6 +115,13 @@ from .config import (
     PROFILES,
     ConfigManager,
     g_keys_for_model,
+)
+from .macro_recorder import (
+    MR_STATE_ARMED,
+    MR_STATE_IDLE,
+    MR_STATE_RECORDING,
+    MacroRecordController,
+    format_macro_summary,
 )
 from .g15_lcd import (
     LCD_HEIGHT,
@@ -211,6 +219,7 @@ class ListenerBridge(QObject):
 
     g_key_pressed = pyqtSignal(str)
     m_key_pressed = pyqtSignal(str)
+    mr_key_pressed = pyqtSignal()
     lcd_key_pressed = pyqtSignal(str)
     status_changed = pyqtSignal(bool, str)
     raw_packet_received = pyqtSignal(bytes)
@@ -218,6 +227,8 @@ class ListenerBridge(QObject):
     lcd_preview_updated = pyqtSignal(bytes, str)
     lcd_toggle_invert_requested = pyqtSignal()
     lcd_backlight_synced = pyqtSignal(int)
+    mr_state_changed = pyqtSignal(str, str, str)
+    mr_macro_saved = pyqtSignal(str, object)
 
 
 class HidDiagnosticsDialog(QDialog):
@@ -388,6 +399,105 @@ class InstalledAppsDialog(QDialog):
         self.accept()
 
 
+class GuiMacroRecordDialog(QDialog):
+    """Interactive dialog for recording a keyboard shortcut/sequence directly inside the GUI."""
+
+    def __init__(self, g_key: str, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(f"Tasten-Makro aufnehmen ({g_key})")
+        self.resize(480, 230)
+        self.recorded_events: List[Dict[str, Any]] = []
+        self._last_ts: Optional[float] = None
+        self._held_codes: set[int] = set()
+
+        layout = QVBoxLayout(self)
+        layout.setSpacing(10)
+
+        info = QLabel(
+            f"Drücke jetzt die gewünschte Tastenkombination oder Tastenfolge für <b>{g_key}</b>.<br>"
+            "Klicke anschließend mit der Maus auf <b>Übernehmen</b>."
+        )
+        info.setWordWrap(True)
+        layout.addWidget(info)
+
+        self.preview_box = QPlainTextEdit()
+        self.preview_box.setReadOnly(True)
+        self.preview_box.setFocusPolicy(
+            self.focusPolicy()  # keep dialog itself receiving key events
+        )
+        self.preview_box.setPlaceholderText("Warte auf Tasteneingaben (z. B. Strg + C)…")
+        self.preview_box.setMaximumHeight(85)
+        layout.addWidget(self.preview_box)
+
+        btn_row = QHBoxLayout()
+        clear_btn = QPushButton("Zurücksetzen")
+        clear_btn.clicked.connect(self._reset_events)
+        btn_row.addWidget(clear_btn)
+        btn_row.addStretch(1)
+
+        buttons = QDialogButtonBox(BTN_OK | BTN_CANCEL)
+        buttons.accepted.connect(self._finish_accept)
+        buttons.rejected.connect(self.reject)
+        btn_row.addWidget(buttons)
+        layout.addLayout(btn_row)
+        self.setFocus()
+
+    def _reset_events(self) -> None:
+        self.recorded_events.clear()
+        self._held_codes.clear()
+        self._last_ts = None
+        self.preview_box.clear()
+        self.setFocus()
+
+    def keyPressEvent(self, event) -> None:  # type: ignore[override]
+        if event.isAutoRepeat():
+            return
+        evdev_code = int(event.nativeScanCode()) - 8
+        if 1 <= evdev_code <= 248:
+            now = time.monotonic()
+            delay_ms = (
+                0
+                if self._last_ts is None
+                else max(0, min(5000, int(round((now - self._last_ts) * 1000.0))))
+            )
+            self._last_ts = now
+            self.recorded_events.append(
+                {"code": evdev_code, "down": True, "delay_ms": delay_ms}
+            )
+            self._held_codes.add(evdev_code)
+            self.preview_box.setPlainText(format_macro_summary(self.recorded_events))
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def keyReleaseEvent(self, event) -> None:  # type: ignore[override]
+        if event.isAutoRepeat():
+            return
+        evdev_code = int(event.nativeScanCode()) - 8
+        if 1 <= evdev_code <= 248 and self.recorded_events:
+            now = time.monotonic()
+            delay_ms = (
+                0
+                if self._last_ts is None
+                else max(0, min(5000, int(round((now - self._last_ts) * 1000.0))))
+            )
+            self._last_ts = now
+            self.recorded_events.append(
+                {"code": evdev_code, "down": False, "delay_ms": delay_ms}
+            )
+            self._held_codes.discard(evdev_code)
+            self.preview_box.setPlainText(format_macro_summary(self.recorded_events))
+            event.accept()
+            return
+        super().keyReleaseEvent(event)
+
+    def _finish_accept(self) -> None:
+        for code in list(self._held_codes):
+            self.recorded_events.append({"code": code, "down": False, "delay_ms": 10})
+        self._held_codes.clear()
+        self.accept()
+
+
 class GKeyCard(QFrame):
     """Configuration card for a single G-key (G1–G6)."""
 
@@ -398,6 +508,7 @@ class GKeyCard(QFrame):
         super().__init__(parent)
         self.g_key = g_key
         self._loading = False
+        self._macro_events: List[Dict[str, Any]] = []
         self.setObjectName("GKeyCard")
         self.setFrameShape(FRAME_STYLED_PANEL)
 
@@ -424,7 +535,8 @@ class GKeyCard(QFrame):
         self.mode_combo.addItem("Deaktiviert", ACTION_NONE)
         self.mode_combo.addItem("Programm starten", ACTION_PROGRAM)
         self.mode_combo.addItem("Text einfügen", ACTION_TEXT)
-        self.mode_combo.setMinimumWidth(165)
+        self.mode_combo.addItem("Tasten-Makro (MR)", ACTION_MACRO)
+        self.mode_combo.setMinimumWidth(175)
         self.mode_combo.currentIndexChanged.connect(self._on_mode_changed)
         top_row.addWidget(self.mode_combo)
 
@@ -533,6 +645,48 @@ class GKeyCard(QFrame):
         text_layout.addLayout(paste_row)
 
         self.stack.addWidget(text_page)
+
+        # Page 3: Recorded Keyboard Macro (MR or GUI recorded)
+        macro_page = QWidget()
+        macro_layout = QVBoxLayout(macro_page)
+        macro_layout.setContentsMargins(54, 2, 0, 0)
+        macro_layout.setSpacing(6)
+
+        macro_top = QHBoxLayout()
+        macro_top.setSpacing(8)
+        self.macro_summary_edit = QLineEdit()
+        self.macro_summary_edit.setReadOnly(True)
+        self.macro_summary_edit.setPlaceholderText(
+            "Kein Makro gespeichert – drücke MR → " + g_key + " an der Tastatur oder klicke 'Aufnehmen…'"
+        )
+        macro_top.addWidget(self.macro_summary_edit, stretch=1)
+
+        rec_btn = QPushButton("Aufnehmen…")
+        rec_btn.setToolTip("Tastenkombination direkt hier im Fenster aufzeichnen")
+        rec_btn.clicked.connect(self._record_macro_in_gui)
+        macro_top.addWidget(rec_btn)
+
+        clr_btn = QPushButton("Leeren")
+        clr_btn.clicked.connect(self._clear_macro)
+        macro_top.addWidget(clr_btn)
+        macro_layout.addLayout(macro_top)
+
+        self.chk_macro_delays = QCheckBox(
+            "Original-Zeitabstände (Pausen zwischen den Tasten) beim Abspielen übernehmen"
+        )
+        self.chk_macro_delays.stateChanged.connect(self._on_any_change)
+        macro_layout.addWidget(self.chk_macro_delays)
+
+        macro_hint = QLabel(
+            f"Hardware-Aufnahme: <b>MR</b> drücken (LED an) → <b>{g_key}</b> drücken (MR blinkt) → "
+            "Tasten tippen → <b>MR</b> drücken (gespeichert, LED wieder dauerhaft an für nächste G-Taste; "
+            "nochmal <b>MR</b> beendet den Aufnahmemodus)."
+        )
+        macro_hint.setWordWrap(True)
+        macro_hint.setObjectName("MutedHint")
+        macro_layout.addWidget(macro_hint)
+
+        self.stack.addWidget(macro_page)
         root.addWidget(self.stack)
 
     def _pick_installed_app(self) -> None:
@@ -597,6 +751,28 @@ class GKeyCard(QFrame):
         self._sync_stack_page()
         self._on_any_change()
 
+    def _record_macro_in_gui(self) -> None:
+        dlg = GuiMacroRecordDialog(self.g_key, self)
+        if dlg.exec() == DIALOG_ACCEPTED and dlg.recorded_events:
+            self._macro_events = dlg.recorded_events
+            self._refresh_macro_summary()
+            self._on_any_change()
+
+    def _clear_macro(self) -> None:
+        if not self._macro_events:
+            return
+        self._macro_events = []
+        self._refresh_macro_summary()
+        self._on_any_change()
+
+    def _refresh_macro_summary(self) -> None:
+        if self._macro_events:
+            press_count = sum(1 for e in self._macro_events if e.get("down"))
+            summary = format_macro_summary(self._macro_events, max_steps=10)
+            self.macro_summary_edit.setText(f"{summary}   [{press_count} Tasten]")
+        else:
+            self.macro_summary_edit.clear()
+
     def _sync_stack_page(self) -> None:
         mode = self.mode_combo.currentData()
         if mode == ACTION_PROGRAM:
@@ -604,6 +780,9 @@ class GKeyCard(QFrame):
             self.test_btn.setEnabled(True)
         elif mode == ACTION_TEXT:
             self.stack.setCurrentIndex(2)
+            self.test_btn.setEnabled(True)
+        elif mode == ACTION_MACRO:
+            self.stack.setCurrentIndex(3)
             self.test_btn.setEnabled(True)
         else:
             self.stack.setCurrentIndex(0)
@@ -628,11 +807,16 @@ class GKeyCard(QFrame):
             paste_mode = str(binding.get("paste_mode", PASTE_CLIPBOARD_CTRL_V))
             p_idx = self.paste_mode_combo.findData(paste_mode)
             self.paste_mode_combo.setCurrentIndex(p_idx if p_idx >= 0 else 0)
+
+            raw_evs = binding.get("macro_events", [])
+            self._macro_events = list(raw_evs) if isinstance(raw_evs, list) else []
+            self.chk_macro_delays.setChecked(bool(binding.get("macro_use_delays", False)))
+            self._refresh_macro_summary()
             self._sync_stack_page()
         finally:
             self._loading = False
 
-    def get_binding(self) -> Dict[str, str]:
+    def get_binding(self) -> Dict[str, Any]:
         return {
             "label": self.label_edit.text().strip(),
             "type": str(self.mode_combo.currentData() or ACTION_NONE),
@@ -641,6 +825,8 @@ class GKeyCard(QFrame):
             "paste_mode": str(
                 self.paste_mode_combo.currentData() or PASTE_CLIPBOARD_CTRL_V
             ),
+            "macro_events": list(self._macro_events),
+            "macro_use_delays": self.chk_macro_delays.isChecked(),
         }
 
 
@@ -667,6 +853,7 @@ class G105MainWindow(QMainWindow):
         self.bridge = ListenerBridge()
         self.bridge.g_key_pressed.connect(self._on_hardware_g_key)
         self.bridge.m_key_pressed.connect(self._on_hardware_m_key)
+        self.bridge.mr_key_pressed.connect(self._on_hardware_mr_key)
         self.bridge.lcd_key_pressed.connect(self._on_hardware_lcd_key)
         self.bridge.status_changed.connect(self._on_connection_status)
         self.bridge.raw_packet_received.connect(self._on_raw_packet)
@@ -674,6 +861,8 @@ class G105MainWindow(QMainWindow):
         self.bridge.lcd_preview_updated.connect(self._on_lcd_preview_updated)
         self.bridge.lcd_toggle_invert_requested.connect(self._on_lcd_toggle_invert)
         self.bridge.lcd_backlight_synced.connect(self._on_lcd_backlight_synced)
+        self.bridge.mr_state_changed.connect(self._on_mr_state_changed)
+        self.bridge.mr_macro_saved.connect(self._on_mr_macro_saved)
 
         self.executor = ActionExecutor(
             qt_set_clipboard=self._qt_set_clipboard,
@@ -692,6 +881,7 @@ class G105MainWindow(QMainWindow):
         self.listener = G105BackgroundListener(
             on_g_key=self.bridge.g_key_pressed.emit,
             on_m_key=self.bridge.m_key_pressed.emit,
+            on_mr_key=self.bridge.mr_key_pressed.emit,
             on_lcd_key=self.bridge.lcd_key_pressed.emit,
             on_status_change=self.bridge.status_changed.emit,
             on_raw_packet=self.bridge.raw_packet_received.emit,
@@ -700,6 +890,14 @@ class G105MainWindow(QMainWindow):
                 self.cfg.settings.get("unbind_default_f_keys", True)
             ),
             should_sync_leds=lambda: bool(self.cfg.settings.get("sync_m_leds", True)),
+        )
+
+        self.mr_controller = MacroRecordController(
+            set_mr_led=lambda mr_on: self.listener.set_mr_led(mr_on, self.cfg.active_profile),
+            on_state_changed=lambda st, gk, msg: self.bridge.mr_state_changed.emit(
+                st, gk or "", msg
+            ),
+            on_macro_recorded=lambda gk, evs: self.bridge.mr_macro_saved.emit(gk, evs),
         )
 
         self._apply_theme_styles()
@@ -1941,7 +2139,8 @@ class G105MainWindow(QMainWindow):
         self._refresh_icons()
 
         if self.cfg.settings.get("sync_m_leds", True):
-            self.listener.sync_profile_led(profile)
+            mr_solid = self.mr_controller.state == MR_STATE_ARMED
+            self.listener.sync_profile_led(profile, mr_on=mr_solid)
 
         self.lcd_controller.request_redraw()
 
@@ -1960,6 +2159,38 @@ class G105MainWindow(QMainWindow):
         if m_key in PROFILES:
             self.select_profile(m_key, from_hardware=True)
 
+    def _on_hardware_mr_key(self) -> None:
+        if not is_current_user_session_active():
+            return
+        if self.cfg.settings.get("block_on_lock_screen", True) and is_screen_locked():
+            return
+        self.mr_controller.handle_mr_pressed()
+
+    def _on_mr_state_changed(self, state: str, g_key: str, message: str) -> None:
+        self.feedback_lbl.setText(message)
+        prof = self.cfg.active_profile
+        if state == MR_STATE_ARMED:
+            self.lcd_controller.set_mr_overlay(
+                f"MR ({prof}): G-TASTE WAEHLEN", "G-Taste = Aufnahme | MR = Ende"
+            )
+        elif state == MR_STATE_RECORDING:
+            self.lcd_controller.set_mr_overlay(
+                f"AUFNAHME {prof}/{g_key} (BLINKT)", message.split("–")[0].strip()
+            )
+        else:
+            self.lcd_controller.set_mr_overlay(None)
+
+    def _on_mr_macro_saved(self, g_key: str, events: object) -> None:
+        prof = self.cfg.active_profile
+        existing = self.cfg.get_binding(prof, g_key)
+        existing["type"] = ACTION_MACRO
+        existing["macro_events"] = list(events) if isinstance(events, list) else []
+        self.cfg.set_binding(prof, g_key, existing)
+        self._save_config()
+        if g_key in self.key_cards:
+            self.key_cards[g_key].set_binding(self.cfg.get_binding(prof, g_key))
+        self.lcd_controller.request_redraw()
+
     def _on_hardware_g_key(self, g_key: str) -> None:
         if not is_current_user_session_active():
             logger.info("Ignoriere %s, da ein anderer Benutzer aktiv ist.", g_key)
@@ -1967,12 +2198,19 @@ class G105MainWindow(QMainWindow):
         if self.cfg.settings.get("block_on_lock_screen", True) and is_screen_locked():
             logger.info("Ignoriere %s, da der Bildschirm gesperrt ist.", g_key)
             return
+        if self.mr_controller.handle_g_key_in_mr_mode(g_key):
+            return
         prof = self.cfg.active_profile
         binding = self.cfg.get_binding(prof, g_key)
         settings = dict(self.cfg.settings)
-        detail = binding.get("label") or binding.get("command") or (
-            "Text eingefügt" if binding.get("type") == ACTION_TEXT else "Nicht belegt"
-        )
+        btype = binding.get("type")
+        if btype == ACTION_MACRO:
+            fallback = format_macro_summary(binding.get("macro_events", []), max_steps=3)
+        elif btype == ACTION_TEXT:
+            fallback = "Text eingefügt"
+        else:
+            fallback = "Nicht belegt"
+        detail = binding.get("label") or binding.get("command") or fallback
         self.lcd_controller.trigger_gkey_overlay(f"PROFIL {prof} · {g_key}", str(detail))
         self._run_binding_async(f"{prof}/{g_key}", binding, settings, delay_s=0.0)
 
@@ -1980,10 +2218,14 @@ class G105MainWindow(QMainWindow):
         prof = self.cfg.active_profile
         binding = self.key_cards[g_key].get_binding()
         settings = dict(self.cfg.settings)
-        delay_s = 2.0 if binding.get("type") == ACTION_TEXT else 0.0
+        delay_s = (
+            2.0
+            if binding.get("type") in (ACTION_TEXT, ACTION_MACRO)
+            else 0.0
+        )
         if delay_s > 0:
             self.feedback_lbl.setText(
-                f"Test {prof}/{g_key}: Wechsle jetzt in ein Textfeld – Einfügen in 2 Sekunden…"
+                f"Test {prof}/{g_key}: Wechsle jetzt ins Zielfenster – Ausführung in 2 Sekunden…"
             )
         self._run_binding_async(f"Test {prof}/{g_key}", binding, settings, delay_s=delay_s)
 
@@ -2091,6 +2333,8 @@ class G105MainWindow(QMainWindow):
 
     def _shutdown(self) -> None:
         self._autosave_timer.stop()
+        if hasattr(self, "mr_controller"):
+            self.mr_controller.shutdown()
         if self._led_test_remaining_s > 0:
             self._led_test_timer.stop()
             self._led_test_remaining_s = 0
