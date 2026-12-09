@@ -373,15 +373,16 @@ class VolumeMonitor:
 
     def stop(self) -> None:
         self._stop_event.set()
-        if self._proc is not None:
+        proc = self._proc
+        if proc is not None:
             try:
-                self._proc.terminate()
-                self._proc.wait(timeout=0.5)
+                proc.terminate()
+                proc.wait(timeout=0.5)
             except Exception:
                 pass
-            if self._proc.stdout is not None:
+            if proc.stdout is not None:
                 try:
-                    self._proc.stdout.close()
+                    proc.stdout.close()
                 except OSError:
                     pass
             self._proc = None
