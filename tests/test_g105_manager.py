@@ -24,7 +24,7 @@ from g105_manager import (
     PID_G15_V2_GKEYS,
     PID_G510_NO_AUDIO,
 )
-from g105_manager.actions import ActionExecutor, parse_command_args
+from g105_manager.actions import PROGRAM_PRESETS, ActionExecutor, parse_command_args
 from g105_manager.config import (
     ACTION_NONE,
     ACTION_PROGRAM,
@@ -381,6 +381,23 @@ class TestActions(unittest.TestCase):
             ok2, msg2 = executor.launch_program("/nonexistent/binary_xyz_12345")
             self.assertFalse(ok2)
             self.assertIn("nicht gefunden", msg2)
+
+            # Built-in presets: @browser, @mail, @show-desktop
+            self.assertGreaterEqual(len(PROGRAM_PRESETS), 7)
+            with mock.patch.object(
+                executor, "_launch_default_mime_app", return_value=(True, "Standard-Browser gestartet")
+            ) as m_mime:
+                ok_b, _ = executor.launch_program("@browser")
+                self.assertTrue(ok_b)
+                m_mime.assert_called_once()
+
+            with mock.patch.object(
+                executor.uinput, "send_show_desktop", return_value=True
+            ) as m_desk:
+                with mock.patch("g105_manager.actions.is_wayland_session", return_value=True):
+                    ok_d, msg_d = executor.launch_program("@show-desktop")
+                    self.assertTrue(ok_d, msg_d)
+                    m_desk.assert_called_once()
         finally:
             executor.close()
 

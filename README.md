@@ -16,7 +16,7 @@ Ein leichtgewichtiges Linux-Desktop-Tool in Python (PyQt5) für die **Logitech G
 - **Tastatur-Modell-Auswahl (gespeichert in `config.json`)**: Wähle oben in der Oberfläche oder in den Einstellungen zwischen *Automatisch erkennen*, *G105 (6G)*, *G15 v2 (6G + LCD)*, *G15 v1 (18G + LCD)* und *G510 / G510s (18G + LCD)*. Bei 18-Tasten-Modellen erscheinen automatisch **G1–G18** inkl. Gruppen-Filter (`G1–G6`, `G7–G12`, `G13–G18`).
 - **Profile M1, M2, M3**: Wechsel direkt in der Oberfläche, über das System-Tray-Menü oder per echter **M1–M3-Taste** an der Tastatur (inkl. M1–M3-LED-Synchronisation).
 - **Belegung der Tasten G1–G6 bzw. G1–G18** pro Profil:
-  - **Programm starten** (inkl. Datei-Auswahldialog, Argument- und `~`/`$HOME`-Unterstützung via `subprocess.Popen`).
+  - **Programm starten** (inkl. **Vorwahl für Standard-Programme**: Standard-Browser, E-Mail-Programm, Taschenrechner, LibreOffice Writer, LibreOffice Calc, Desktop-Ansicht, Dateimanager/Explorer, Terminal, Texteditor, Einstellungen – sowie Datei-Auswahldialog, Argument- und `~`/`$HOME`-Unterstützung via `subprocess.Popen`).
   - **Text einfügen** (mehrzeiliges Textfeld mit voller Unterstützung für Umlaute `äöüÄÖÜß` und Sonderzeichen).
   - **Testen-Button** pro Taste zum direkten Ausprobieren.
 - **Hintergrund-Listener & System-Tray-Icon** für Zorin OS (nutzt den integrierten Zorin AppIndicator).

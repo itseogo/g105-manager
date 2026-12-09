@@ -61,7 +61,7 @@ from . import (
     __app_name__,
     __version__,
 )
-from .actions import ActionExecutor, is_wayland_session
+from .actions import PROGRAM_PRESETS, ActionExecutor, is_wayland_session
 from .config import (
     ACTION_NONE,
     ACTION_PROGRAM,
@@ -296,13 +296,24 @@ class GKeyCard(QFrame):
         prog_layout.setContentsMargins(54, 2, 0, 0)
         prog_layout.setSpacing(6)
 
+        preset_row = QHBoxLayout()
+        preset_row.setSpacing(8)
+        preset_row.addWidget(QLabel("Vorwahl:"))
+        self.preset_combo = QComboBox()
+        self.preset_combo.addItem("— Standard-Programm wählen oder unten eigenen Befehl eingeben —", None)
+        for title, short_lbl, cmd in PROGRAM_PRESETS:
+            self.preset_combo.addItem(title, (short_lbl, cmd))
+        self.preset_combo.currentIndexChanged.connect(self._on_preset_selected)
+        preset_row.addWidget(self.preset_combo, stretch=1)
+        prog_layout.addLayout(preset_row)
+
         cmd_row = QHBoxLayout()
         cmd_row.setSpacing(8)
         self.command_edit = QLineEdit()
         self.command_edit.setPlaceholderText(
-            "Befehl oder Dateipfad, z. B. gnome-terminal, firefox https://zorin.com oder /pfad/skript.sh"
+            "Befehl oder Dateipfad, z. B. @browser, gnome-calculator, libreoffice --writer oder /pfad/skript.sh"
         )
-        self.command_edit.textChanged.connect(self._on_any_change)
+        self.command_edit.textChanged.connect(self._on_command_text_changed)
         cmd_row.addWidget(self.command_edit, stretch=1)
 
         browse_btn = QPushButton("Durchsuchen…")
@@ -311,8 +322,10 @@ class GKeyCard(QFrame):
         prog_layout.addLayout(cmd_row)
 
         prog_hint = QLabel(
-            "Tipp: Argumente und ~ / $HOME-Variablen werden unterstützt (Start via subprocess.Popen)."
+            "Tipp: Vorwahlen nutzen deine Zorin-Standardprogramme (@browser, @mail, @show-desktop) – "
+            "eigene Befehle, Argumente und ~ / $HOME werden ebenfalls unterstützt."
         )
+        prog_hint.setWordWrap(True)
         prog_hint.setObjectName("MutedHint")
         prog_layout.addWidget(prog_hint)
         self.stack.addWidget(prog_page)
@@ -366,6 +379,41 @@ class GKeyCard(QFrame):
         if file_path:
             self.command_edit.setText(file_path)
 
+    def _on_preset_selected(self) -> None:
+        if self._loading:
+            return
+        data = self.preset_combo.currentData()
+        if not data:
+            return
+        short_lbl, cmd = data
+        preset_labels = {lbl for _, lbl, _ in PROGRAM_PRESETS}
+        cur_lbl = self.label_edit.text().strip()
+        self._loading = True
+        try:
+            self.command_edit.setText(cmd)
+            if not cur_lbl or cur_lbl in preset_labels:
+                self.label_edit.setText(short_lbl)
+        finally:
+            self._loading = False
+        self._on_any_change()
+
+    def _sync_preset_combo_from_command(self, cmd: str) -> None:
+        cleaned = cmd.strip()
+        target_idx = 0
+        for i in range(1, self.preset_combo.count()):
+            data = self.preset_combo.itemData(i)
+            if data and data[1] == cleaned:
+                target_idx = i
+                break
+        self.preset_combo.blockSignals(True)
+        self.preset_combo.setCurrentIndex(target_idx)
+        self.preset_combo.blockSignals(False)
+
+    def _on_command_text_changed(self, text: str) -> None:
+        if not self._loading:
+            self._sync_preset_combo_from_command(text)
+            self._on_any_change()
+
     def _on_mode_changed(self) -> None:
         self._sync_stack_page()
         self._on_any_change()
@@ -393,7 +441,9 @@ class GKeyCard(QFrame):
             action_type = str(binding.get("type", ACTION_NONE))
             idx = self.mode_combo.findData(action_type)
             self.mode_combo.setCurrentIndex(idx if idx >= 0 else 0)
-            self.command_edit.setText(str(binding.get("command", "")))
+            cmd_val = str(binding.get("command", ""))
+            self.command_edit.setText(cmd_val)
+            self._sync_preset_combo_from_command(cmd_val)
             self.text_edit.setPlainText(str(binding.get("text", "")))
 
             paste_mode = str(binding.get("paste_mode", PASTE_CLIPBOARD_CTRL_V))

@@ -44,8 +44,25 @@ _EV_KEY = 0x01
 _SYN_REPORT = 0x00
 
 _KEY_LEFTCTRL = 29
+_KEY_D = 32
 _KEY_LEFTSHIFT = 42
 _KEY_V = 47
+_KEY_LEFTMETA = 125
+
+# Curated standard program presets for Zorin OS / GNOME / Ubuntu
+PROGRAM_PRESETS: Tuple[Tuple[str, str, str], ...] = (
+    # (Dropdown title, short key/LCD label, command)
+    ("Browser (Standard-Browser)", "Browser", "@browser"),
+    ("E-Mail-Programm (Standard)", "E-Mail", "@mail"),
+    ("Taschenrechner", "Rechner", "gnome-calculator"),
+    ("Schreibprogramm (LibreOffice Writer)", "Writer", "libreoffice --writer"),
+    ("Tabellenprogramm (LibreOffice Calc)", "Calc", "libreoffice --calc"),
+    ("Desktop-Ansicht (Desktop anzeigen)", "Desktop", "@show-desktop"),
+    ("Dateimanager / Explorer", "Dateien", "xdg-open ~"),
+    ("Terminal", "Terminal", "gnome-terminal"),
+    ("Texteditor", "Editor", "gnome-text-editor"),
+    ("System-Einstellungen", "Einstell.", "gnome-control-center"),
+)
 
 # struct input_event on 64-bit Linux: long tv_sec, long tv_usec, uint16 type, uint16 code, int32 value
 _INPUT_EVENT_FORMAT = "llHHi"
@@ -78,7 +95,13 @@ class UInputKeyboard:
             fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
             try:
                 fcntl.ioctl(fd, _UI_SET_EVBIT, _EV_KEY)
-                for key_code in (_KEY_LEFTCTRL, _KEY_LEFTSHIFT, _KEY_V):
+                for key_code in (
+                    _KEY_LEFTCTRL,
+                    _KEY_LEFTSHIFT,
+                    _KEY_LEFTMETA,
+                    _KEY_V,
+                    _KEY_D,
+                ):
                     fcntl.ioctl(fd, _UI_SET_KEYBIT, key_code)
                 # struct uinput_setup: bustype(BUS_USB=3), vid, pid, version, name[80], ff_effects_max
                 setup = struct.pack(
@@ -112,39 +135,45 @@ class UInputKeyboard:
         usec = int((now - sec) * 1_000_000)
         os.write(self._fd, struct.pack(_INPUT_EVENT_FORMAT, sec, usec, ev_type, code, value))
 
-    def send_paste(self, with_shift: bool = False) -> bool:
-        """Send Ctrl+V (or Ctrl+Shift+V) via the virtual kernel keyboard."""
+    def send_combo(self, key_codes: Tuple[int, ...]) -> bool:
+        """Press a key combination in order, then release in reverse order via /dev/uinput."""
         with self._lock:
             if not self._ensure_open():
                 return False
             try:
-                # Press modifiers
-                self._emit(_EV_KEY, _KEY_LEFTCTRL, 1)
-                self._emit(_EV_SYN, _SYN_REPORT, 0)
-                if with_shift:
-                    self._emit(_EV_KEY, _KEY_LEFTSHIFT, 1)
+                for kc in key_codes[:-1]:
+                    self._emit(_EV_KEY, kc, 1)
                     self._emit(_EV_SYN, _SYN_REPORT, 0)
                 time.sleep(0.012)
 
-                # Press & release V
-                self._emit(_EV_KEY, _KEY_V, 1)
+                self._emit(_EV_KEY, key_codes[-1], 1)
                 self._emit(_EV_SYN, _SYN_REPORT, 0)
                 time.sleep(0.015)
-                self._emit(_EV_KEY, _KEY_V, 0)
+                self._emit(_EV_KEY, key_codes[-1], 0)
                 self._emit(_EV_SYN, _SYN_REPORT, 0)
                 time.sleep(0.012)
 
-                # Release modifiers
-                if with_shift:
-                    self._emit(_EV_KEY, _KEY_LEFTSHIFT, 0)
+                for kc in reversed(key_codes[:-1]):
+                    self._emit(_EV_KEY, kc, 0)
                     self._emit(_EV_SYN, _SYN_REPORT, 0)
-                self._emit(_EV_KEY, _KEY_LEFTCTRL, 0)
-                self._emit(_EV_SYN, _SYN_REPORT, 0)
                 return True
             except OSError as exc:
                 logger.warning("uinput write failed: %s", exc)
                 self.close()
                 return False
+
+    def send_paste(self, with_shift: bool = False) -> bool:
+        """Send Ctrl+V (or Ctrl+Shift+V) via the virtual kernel keyboard."""
+        combo = (
+            (_KEY_LEFTCTRL, _KEY_LEFTSHIFT, _KEY_V)
+            if with_shift
+            else (_KEY_LEFTCTRL, _KEY_V)
+        )
+        return self.send_combo(combo)
+
+    def send_show_desktop(self) -> bool:
+        """Send Super+D (Show Desktop on Zorin OS / GNOME) via /dev/uinput."""
+        return self.send_combo((_KEY_LEFTMETA, _KEY_D))
 
     def close(self) -> None:
         if self._fd is not None:
@@ -346,9 +375,21 @@ class ActionExecutor:
         return False, f"Unbekannter Aktionstyp: {action_type}"
 
     def launch_program(self, command: str) -> Tuple[bool, str]:
-        """Start an application or command via subprocess.Popen."""
+        """Start an application, command, or built-in preset (@browser/@mail/@show-desktop)."""
+        cleaned = command.strip()
+        if cleaned == "@browser":
+            return self._launch_default_mime_app(
+                "x-scheme-handler/http", fallback_uri="https://", friendly="Standard-Browser"
+            )
+        if cleaned == "@mail":
+            return self._launch_default_mime_app(
+                "x-scheme-handler/mailto", fallback_uri="mailto:", friendly="E-Mail-Programm"
+            )
+        if cleaned == "@show-desktop":
+            return self._trigger_show_desktop()
+
         try:
-            args = parse_command_args(command)
+            args = parse_command_args(cleaned)
         except ValueError as exc:
             return False, f"Ungültiger Befehl: {exc}"
 
@@ -370,6 +411,80 @@ class ActionExecutor:
             return False, f"Programm nicht ausführbar: {args[0]}"
         except OSError as exc:
             return False, f"Start fehlgeschlagen: {exc}"
+
+    @staticmethod
+    def _launch_default_mime_app(
+        mime_type: str, fallback_uri: str, friendly: str
+    ) -> Tuple[bool, str]:
+        """Launch the system's default desktop app (supports Flatpak/Snap/native via gtk-launch)."""
+        if shutil.which("xdg-mime") and shutil.which("gtk-launch"):
+            try:
+                proc = subprocess.run(
+                    ["xdg-mime", "query", "default", mime_type],
+                    capture_output=True,
+                    text=True,
+                    timeout=1.5,
+                    check=False,
+                )
+                desktop_id = proc.stdout.strip()
+                if proc.returncode == 0 and desktop_id:
+                    subprocess.Popen(
+                        ["gtk-launch", desktop_id],
+                        start_new_session=True,
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                    )
+                    return True, f"{friendly} gestartet ({desktop_id})"
+            except (OSError, subprocess.SubprocessError) as exc:
+                logger.debug("gtk-launch failed for %s: %s", mime_type, exc)
+
+        if shutil.which("xdg-open"):
+            try:
+                subprocess.Popen(
+                    ["xdg-open", fallback_uri],
+                    start_new_session=True,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                return True, f"{friendly} gestartet"
+            except OSError as exc:
+                return False, f"{friendly} konnte nicht gestartet werden: {exc}"
+
+        return False, f"Kein Starter (gtk-launch / xdg-open) für {friendly} gefunden."
+
+    def _trigger_show_desktop(self) -> Tuple[bool, str]:
+        """Toggle Show Desktop (Super+D) natively on Wayland (uinput) or X11 (xdotool)."""
+        wayland = is_wayland_session()
+        if wayland:
+            if self.uinput.send_show_desktop():
+                return True, "Desktop-Ansicht umgeschaltet (Super+D via uinput)"
+            if shutil.which("xdotool") and os.environ.get("DISPLAY"):
+                proc = subprocess.run(
+                    ["xdotool", "key", "--clearmodifiers", "super+d"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=2.0,
+                    check=False,
+                )
+                if proc.returncode == 0:
+                    return True, "Desktop-Ansicht umgeschaltet (xdotool)"
+            return False, "Desktop-Ansicht fehlgeschlagen (/dev/uinput nicht verfügbar)."
+        else:
+            if shutil.which("xdotool") and os.environ.get("DISPLAY"):
+                proc = subprocess.run(
+                    ["xdotool", "key", "--clearmodifiers", "super+d"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=2.0,
+                    check=False,
+                )
+                if proc.returncode == 0:
+                    return True, "Desktop-Ansicht umgeschaltet (xdotool)"
+            if self.uinput.send_show_desktop():
+                return True, "Desktop-Ansicht umgeschaltet (uinput)"
+            return False, "Desktop-Ansicht fehlgeschlagen (xdotool / uinput nicht verfügbar)."
 
     def insert_text(
         self,
