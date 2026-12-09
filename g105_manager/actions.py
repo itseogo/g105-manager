@@ -27,6 +27,7 @@ from .config import (
     ACTION_NONE,
     ACTION_PROGRAM,
     ACTION_TEXT,
+    MAX_MACRO_DELAY_MS,
     PASTE_CLIPBOARD_CTRL_SHIFT_V,
     PASTE_CLIPBOARD_CTRL_V,
     PASTE_XDOTOOL_TYPE,
@@ -235,6 +236,7 @@ class UInputKeyboard:
     def __init__(self) -> None:
         self._fd: Optional[int] = None
         self._lock = threading.Lock()
+        self._cancel_event = threading.Event()
         self._failed_reason: Optional[str] = None
         atexit.register(self.close)
 
@@ -323,27 +325,36 @@ class UInputKeyboard:
         return self.send_combo((_KEY_LEFTMETA, _KEY_D))
 
     def play_macro_events(
-        self, events: List[Dict[str, Any]], use_delays: bool = False
+        self, events: List[Dict[str, Any]], use_delays: bool = True
     ) -> bool:
-        """Replay a recorded sequence of Linux evdev key press/release events."""
+        """Replay a recorded sequence of Linux evdev key press/release events at 1:1 recorded timing."""
         if not events:
             return False
+        self._cancel_event.clear()
         with self._lock:
             if not self._ensure_open():
                 return False
             held: set[int] = set()
+            start_clock = time.monotonic()
+            scheduled_offset_s = 0.0
             try:
                 for idx, ev in enumerate(events):
+                    if self._cancel_event.is_set():
+                        break
                     code = int(ev.get("code", 0))
                     if not (1 <= code <= 248):
                         continue
                     down = bool(ev.get("down", False))
                     if idx > 0:
                         if use_delays:
-                            delay_s = min(5.0, max(0.005, int(ev.get("delay_ms", 12)) / 1000.0))
+                            raw_ms = max(0, min(MAX_MACRO_DELAY_MS, int(ev.get("delay_ms", 0))))
+                            step_s = max(0.001, raw_ms / 1000.0)
                         else:
-                            delay_s = 0.012
-                        time.sleep(delay_s)
+                            step_s = 0.012
+                        scheduled_offset_s += step_s
+                        remaining = (start_clock + scheduled_offset_s) - time.monotonic()
+                        if remaining > 0 and self._cancel_event.wait(remaining):
+                            break
 
                     self._emit(_EV_KEY, code, 1 if down else 0)
                     self._emit(_EV_SYN, _SYN_REPORT, 0)
@@ -367,6 +378,7 @@ class UInputKeyboard:
                             break
 
     def close(self) -> None:
+        self._cancel_event.set()
         if self._fd is not None:
             try:
                 fcntl.ioctl(self._fd, _UI_DEV_DESTROY)
@@ -566,13 +578,13 @@ class ActionExecutor:
         if action_type == ACTION_MACRO:
             return self.play_macro(
                 events=binding.get("macro_events", []),
-                use_delays=bool(binding.get("macro_use_delays", False)),
+                use_delays=bool(binding.get("macro_use_delays", True)),
             )
 
         return False, f"Unbekannter Aktionstyp: {action_type}"
 
     def play_macro(
-        self, events: List[Dict[str, Any]], use_delays: bool = False
+        self, events: List[Dict[str, Any]], use_delays: bool = True
     ) -> Tuple[bool, str]:
         """Replay a recorded keyboard macro via /dev/uinput."""
         if not events:

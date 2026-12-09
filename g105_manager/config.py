@@ -42,6 +42,8 @@ ACTION_TEXT = "text"
 ACTION_MACRO = "macro"
 VALID_ACTION_TYPES = (ACTION_NONE, ACTION_PROGRAM, ACTION_TEXT, ACTION_MACRO)
 
+MAX_MACRO_DELAY_MS = 60000  # up to 60 seconds pause between individual macro events
+
 PASTE_CLIPBOARD_CTRL_V = "clipboard_ctrl_v"
 PASTE_CLIPBOARD_CTRL_SHIFT_V = "clipboard_ctrl_shift_v"
 PASTE_XDOTOOL_TYPE = "xdotool_type"
@@ -68,7 +70,7 @@ def default_key_binding() -> Dict[str, Any]:
         "text": "",
         "paste_mode": PASTE_CLIPBOARD_CTRL_V,
         "macro_events": [],
-        "macro_use_delays": False,
+        "macro_use_delays": True,
     }
 
 
@@ -82,7 +84,7 @@ def normalize_macro_events(raw_events: Any) -> list[Dict[str, Any]]:
             continue
         try:
             code = int(item.get("code", 0))
-            delay_ms = max(0, min(5000, int(item.get("delay_ms", 0))))
+            delay_ms = max(0, min(MAX_MACRO_DELAY_MS, int(item.get("delay_ms", 0))))
         except (TypeError, ValueError):
             continue
         if not (1 <= code <= 248):
@@ -132,7 +134,7 @@ def default_config() -> Dict[str, Any]:
         profiles[profile] = {g_key: default_key_binding() for g_key in ALL_G_KEYS}
 
     return {
-        "version": 2,
+        "version": 3,
         "keyboard_model": MODEL_AUTO,
         "active_profile": "M1",
         "settings": {
@@ -202,6 +204,11 @@ def normalize_config(raw: Any) -> Dict[str, Any]:
                 if w_key in raw_lcd["system_widgets"]:
                     lcd_cfg["system_widgets"][w_key] = bool(raw_lcd["system_widgets"][w_key])
 
+    try:
+        raw_version = int(raw.get("version", 1) or 1)
+    except (TypeError, ValueError):
+        raw_version = 1
+
     raw_profiles = raw.get("profiles")
     if isinstance(raw_profiles, dict):
         for profile in PROFILES:
@@ -229,9 +236,14 @@ def normalize_config(raw: Any) -> Dict[str, Any]:
                 binding["macro_events"] = normalize_macro_events(
                     raw_binding.get("macro_events")
                 )
-                binding["macro_use_delays"] = bool(
-                    raw_binding.get("macro_use_delays", False)
-                )
+                if raw_version < 3 or not binding["macro_events"]:
+                    # Migrate v1/v2 configs (where macro_use_delays defaulted to False)
+                    # and keep empty slots defaulting to 1:1 original recording speed.
+                    binding["macro_use_delays"] = True
+                else:
+                    binding["macro_use_delays"] = bool(
+                        raw_binding.get("macro_use_delays", True)
+                    )
                 cfg["profiles"][profile][g_key] = binding
 
     return cfg

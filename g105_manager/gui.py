@@ -109,6 +109,7 @@ from .config import (
     ACTION_PROGRAM,
     ACTION_TEXT,
     ALL_G_KEYS,
+    MAX_MACRO_DELAY_MS,
     PASTE_CLIPBOARD_CTRL_SHIFT_V,
     PASTE_CLIPBOARD_CTRL_V,
     PASTE_XDOTOOL_TYPE,
@@ -123,6 +124,7 @@ from .macro_recorder import (
     MacroRecordController,
     format_macro_summary,
     list_standard_keyboard_evdevs_status,
+    macro_total_duration_ms,
 )
 from .g15_lcd import (
     LCD_HEIGHT,
@@ -470,14 +472,16 @@ class GuiMacroRecordDialog(QDialog):
             delay_ms = (
                 0
                 if self._last_ts is None
-                else max(0, min(5000, int(round((now - self._last_ts) * 1000.0))))
+                else max(0, min(MAX_MACRO_DELAY_MS, int(round((now - self._last_ts) * 1000.0))))
             )
             self._last_ts = now
             self.recorded_events.append(
                 {"code": evdev_code, "down": True, "delay_ms": delay_ms}
             )
             self._held_codes.add(evdev_code)
-            self.preview_box.setPlainText(format_macro_summary(self.recorded_events))
+            self.preview_box.setPlainText(
+                format_macro_summary(self.recorded_events, max_steps=16, show_delays=True)
+            )
             event.accept()
             return
         super().keyPressEvent(event)
@@ -491,14 +495,16 @@ class GuiMacroRecordDialog(QDialog):
             delay_ms = (
                 0
                 if self._last_ts is None
-                else max(0, min(5000, int(round((now - self._last_ts) * 1000.0))))
+                else max(0, min(MAX_MACRO_DELAY_MS, int(round((now - self._last_ts) * 1000.0))))
             )
             self._last_ts = now
             self.recorded_events.append(
                 {"code": evdev_code, "down": False, "delay_ms": delay_ms}
             )
             self._held_codes.discard(evdev_code)
-            self.preview_box.setPlainText(format_macro_summary(self.recorded_events))
+            self.preview_box.setPlainText(
+                format_macro_summary(self.recorded_events, max_steps=16, show_delays=True)
+            )
             event.accept()
             return
         super().keyReleaseEvent(event)
@@ -684,9 +690,10 @@ class GKeyCard(QFrame):
         macro_layout.addLayout(macro_top)
 
         self.chk_macro_delays = QCheckBox(
-            "Original-Zeitabstände (Pausen zwischen den Tasten) beim Abspielen übernehmen"
+            "Original-Geschwindigkeit & Pausen beim Abspielen übernehmen (1:1 wie aufgenommen)"
         )
-        self.chk_macro_delays.stateChanged.connect(self._on_any_change)
+        self.chk_macro_delays.setChecked(True)
+        self.chk_macro_delays.stateChanged.connect(self._on_macro_delays_toggled)
         macro_layout.addWidget(self.chk_macro_delays)
 
         macro_hint = QLabel(
@@ -763,10 +770,19 @@ class GKeyCard(QFrame):
         self._sync_stack_page()
         self._on_any_change()
 
+    def _on_macro_delays_toggled(self) -> None:
+        self._refresh_macro_summary()
+        self._on_any_change()
+
     def _record_macro_in_gui(self) -> None:
+        had_events = bool(self._macro_events)
         dlg = GuiMacroRecordDialog(self.g_key, self)
         if dlg.exec() == DIALOG_ACCEPTED and dlg.recorded_events:
             self._macro_events = dlg.recorded_events
+            if not had_events:
+                self.chk_macro_delays.blockSignals(True)
+                self.chk_macro_delays.setChecked(True)
+                self.chk_macro_delays.blockSignals(False)
             self._refresh_macro_summary()
             self._on_any_change()
 
@@ -779,9 +795,19 @@ class GKeyCard(QFrame):
 
     def _refresh_macro_summary(self) -> None:
         if self._macro_events:
+            use_delays = self.chk_macro_delays.isChecked()
             press_count = sum(1 for e in self._macro_events if e.get("down"))
-            summary = format_macro_summary(self._macro_events, max_steps=10)
-            self.macro_summary_edit.setText(f"{summary}   [{press_count} Tasten]")
+            summary = format_macro_summary(
+                self._macro_events, max_steps=14, show_delays=use_delays
+            )
+            dur_ms = macro_total_duration_ms(self._macro_events)
+            if use_delays and dur_ms >= 200:
+                dur_txt = f"{dur_ms / 1000.0:.1f}".replace(".", ",")
+                self.macro_summary_edit.setText(
+                    f"{summary}   [{press_count} Tasten · {dur_txt} s]"
+                )
+            else:
+                self.macro_summary_edit.setText(f"{summary}   [{press_count} Tasten]")
         else:
             self.macro_summary_edit.clear()
 
@@ -822,7 +848,7 @@ class GKeyCard(QFrame):
 
             raw_evs = binding.get("macro_events", [])
             self._macro_events = list(raw_evs) if isinstance(raw_evs, list) else []
-            self.chk_macro_delays.setChecked(bool(binding.get("macro_use_delays", False)))
+            self.chk_macro_delays.setChecked(bool(binding.get("macro_use_delays", True)))
             self._refresh_macro_summary()
             self._sync_stack_page()
         finally:
@@ -2197,6 +2223,8 @@ class G105MainWindow(QMainWindow):
     def _on_mr_macro_saved(self, g_key: str, events: object) -> None:
         prof = self.cfg.active_profile
         existing = self.cfg.get_binding(prof, g_key)
+        if existing.get("type") != ACTION_MACRO or not existing.get("macro_events"):
+            existing["macro_use_delays"] = True
         existing["type"] = ACTION_MACRO
         existing["macro_events"] = list(events) if isinstance(events, list) else []
         self.cfg.set_binding(prof, g_key, existing)

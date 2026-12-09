@@ -19,6 +19,8 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from .config import MAX_MACRO_DELAY_MS
+
 logger = logging.getLogger(__name__)
 
 MR_STATE_IDLE = "idle"
@@ -154,22 +156,46 @@ def key_code_to_label(code: int) -> str:
     return LINUX_KEY_NAMES.get(code, f"Key{code}")
 
 
-def format_macro_summary(events: List[Dict[str, Any]], max_steps: int = 10) -> str:
+def macro_total_duration_ms(events: List[Dict[str, Any]]) -> int:
+    """Return the total recorded macro duration in milliseconds."""
+    if len(events) <= 1:
+        return 0
+    total = 0
+    for ev in events[1:]:
+        try:
+            total += max(0, min(MAX_MACRO_DELAY_MS, int(ev.get("delay_ms", 0))))
+        except (TypeError, ValueError):
+            pass
+    return total
+
+
+def format_macro_summary(
+    events: List[Dict[str, Any]],
+    max_steps: int = 10,
+    show_delays: bool = False,
+) -> str:
     """Format a recorded macro event list into a readable chord/sequence string.
 
     Examples:
       Ctrl down, C down, C up, Ctrl up  -> 'Strg + C'
       W down, W up, Space down, Space up -> 'W → Leertaste'
+      With show_delays=True and 5s pause -> 'A → (5,0 s) → B'
     """
     if not events:
         return "(Kein Makro aufgezeichnet)"
 
     held_mods: List[int] = []
     steps: List[str] = []
+    gap_ms = 0
 
-    for ev in events:
+    for idx, ev in enumerate(events):
         code = int(ev.get("code", 0))
         down = bool(ev.get("down", False))
+        if idx > 0 and steps:
+            try:
+                gap_ms += max(0, min(MAX_MACRO_DELAY_MS, int(ev.get("delay_ms", 0))))
+            except (TypeError, ValueError):
+                pass
         if code <= 0:
             continue
         if code in MODIFIER_CODES:
@@ -179,6 +205,9 @@ def format_macro_summary(events: List[Dict[str, Any]], max_steps: int = 10) -> s
                 held_mods.remove(code)
         else:
             if down:
+                if show_delays and steps and gap_ms >= 250:
+                    sec_str = f"{gap_ms / 1000.0:.1f}".replace(".", ",")
+                    steps.append(f"({sec_str} s)")
                 if held_mods:
                     chord = " + ".join(
                         [*(key_code_to_label(m) for m in held_mods), key_code_to_label(code)]
@@ -186,6 +215,7 @@ def format_macro_summary(events: List[Dict[str, Any]], max_steps: int = 10) -> s
                     steps.append(chord)
                 else:
                     steps.append(key_code_to_label(code))
+                gap_ms = 0
 
     # Edge case: macro consists ONLY of modifier key(s) (e.g. Super key tap)
     if not steps:
@@ -366,7 +396,7 @@ class EvdevMacroRecorder:
                             delay_ms = (
                                 0
                                 if last_ts is None
-                                else max(0, min(5000, int(round((now - last_ts) * 1000.0))))
+                                else max(0, min(MAX_MACRO_DELAY_MS, int(round((now - last_ts) * 1000.0))))
                             )
                             last_ts = now
                             self._events.append(

@@ -682,6 +682,68 @@ class TestMacroRecorder(unittest.TestCase):
         finally:
             executor.close()
 
+    def test_macro_default_1to1_timing_and_long_delays(self) -> None:
+        from g105_manager.config import default_key_binding, normalize_config
+        from g105_manager.macro_recorder import macro_total_duration_ms
+
+        # 1. Default binding has 1:1 timing enabled by default
+        self.assertTrue(default_key_binding()["macro_use_delays"])
+
+        # 2. 5+ second pauses (e.g. 5200 ms & 12500 ms) are preserved without 5s truncation
+        long_events = [
+            {"code": 30, "down": True, "delay_ms": 0},       # A down
+            {"code": 30, "down": False, "delay_ms": 80},     # A up
+            {"code": 48, "down": True, "delay_ms": 5200},    # 5.2s pause -> B down
+            {"code": 48, "down": False, "delay_ms": 70},     # B up
+            {"code": 46, "down": True, "delay_ms": 12500},   # 12.5s pause -> C down
+            {"code": 46, "down": False, "delay_ms": 60},     # C up
+        ]
+        # Legacy v2 config with macro_use_delays=False auto-migrates to True in v3
+        v2_raw = {
+            "version": 2,
+            "profiles": {
+                "M1": {
+                    "G1": {
+                        "type": ACTION_MACRO,
+                        "macro_events": long_events,
+                        "macro_use_delays": False,
+                    }
+                }
+            },
+        }
+        migrated = normalize_config(v2_raw)
+        g1 = migrated["profiles"]["M1"]["G1"]
+        self.assertEqual(migrated["version"], 3)
+        self.assertTrue(g1["macro_use_delays"])
+        self.assertEqual(g1["macro_events"][2]["delay_ms"], 5200)
+        self.assertEqual(g1["macro_events"][4]["delay_ms"], 12500)
+        self.assertEqual(macro_total_duration_ms(g1["macro_events"]), 17910)
+
+        summary_with_pauses = format_macro_summary(g1["macro_events"], show_delays=True)
+        self.assertIn("(5,3 s)", summary_with_pauses)
+        self.assertIn("(12,6 s)", summary_with_pauses)
+
+        # 3. Verify real playback timing honors recorded pause
+        timed_events = [
+            {"code": 30, "down": True, "delay_ms": 0},
+            {"code": 30, "down": False, "delay_ms": 20},
+            {"code": 48, "down": True, "delay_ms": 180},
+            {"code": 48, "down": False, "delay_ms": 20},
+        ]
+        executor = ActionExecutor()
+        try:
+            executor.uinput._fd = 999  # fake fd since _emit is mocked
+            with mock.patch.object(executor.uinput, "_ensure_open", return_value=True), mock.patch.object(
+                executor.uinput, "_emit"
+            ):
+                t0 = __import__("time").monotonic()
+                self.assertTrue(executor.uinput.play_macro_events(timed_events))
+                elapsed = __import__("time").monotonic() - t0
+                self.assertGreaterEqual(elapsed, 0.20)
+        finally:
+            executor.uinput._fd = None
+            executor.close()
+
 
 if __name__ == "__main__":
     unittest.main()
