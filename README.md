@@ -120,3 +120,9 @@ sudo udevadm control --reload-rules
 # Optional Konfiguration löschen:
 rm -rf ~/.config/g105-manager
 ```
+
+## Lizenz
+
+Dieses Projekt steht unter der **MIT-Lizenz** – siehe [LICENSE](LICENSE).
+Jeder darf die Software und Teile davon frei nutzen, verändern und weitergeben, solange der Copyright-Hinweis (`Copyright (c) 2026 Itseogo`) und der Lizenztext erhalten bleiben.
+
