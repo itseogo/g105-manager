@@ -1,8 +1,93 @@
-# Logitech G105, G15 & G510 Manager für Zorin OS (Linux)
+# Logitech G105, G15 & G510 Manager for Linux
 
-Ein leichtgewichtiges Linux-Desktop-Tool in Python (PyQt5) für die **Logitech G105** (`046d:c248`), **Logitech G15 / G15 Refresh** (`046d:c227` / `046d:c222`) und **Logitech G510 / G510s** (`046d:c22d` / `046d:c22e`), optimiert für **Zorin OS (Ubuntu-Basis, GNOME, Wayland & X11)**.
+**[English](#english) | [Deutsch](#deutsch)**
 
-## Unterstützte Tastaturen
+---
+
+<a id="english"></a>
+## English
+
+A lightweight Linux desktop tool written in Python (PyQt5) that lets you keep using your **Logitech G105** (`046d:c248`), **Logitech G15 / G15 Refresh** (`046d:c227` / `046d:c222`), and **Logitech G510 / G510s** (`046d:c22d` / `046d:c22e`) gaming keyboards with all their macro keys, profiles, and LCD display under Linux — **because the manufacturer does not provide official Linux support**.
+
+Optimized for **Zorin OS, Ubuntu, Linux Mint, Debian** and other Linux desktops (**GNOME, KDE, XFCE, Cinnamon, MATE** on **Wayland & X11**).
+
+### Supported Keyboards
+
+| Model | G-Keys | 160×43 LCD | USB ID (G-/M-Keys) | Driver / Backend |
+|---|---|---|---|---|
+| **Logitech G105** | 6 (`G1`–`G6`) | No | `046d:c248` (IF 1) | `hidapi` / `/dev/hidraw*` |
+| **Logitech G15 Refresh (v2)** | 6 (`G1`–`G6`) | Yes | `046d:c227` | Kernel `hid-lg-g15` (`evdev`) + `hidraw` |
+| **Logitech G15 Original (v1)** | 18 (`G1`–`G18`) | Yes | `046d:c222` | Kernel `hid-lg-g15` (`evdev`) + `hidraw` |
+| **Logitech G510 / G510s** | 18 (`G1`–`G18`) | Yes | `046d:c22d` / `046d:c22e` | Kernel `hid-lg-g15` (`evdev`) + `hidraw` |
+
+### Features
+
+- **Persistent Keyboard Model Selector**: Choose between *Auto-detect*, *G105 (6G)*, *G15 v2 (6G + LCD)*, *G15 v1 (18G + LCD)*, and *G510 / G510s (18G + LCD)*. 18-key models automatically unlock `G1`–`G18` with bank filters (`G1–G6`, `G7–G12`, `G13–G18`).
+- **Profiles M1, M2, M3**: Switch via the GUI, system tray menu, or physical **M1–M3** keys on the keyboard (including M1–M3 LED sync).
+- **Per-Key Actions (`G1`–`G6` / `G1`–`G18`)**:
+  - **Launch Program**: Cross-distro standard presets (Default Browser, Email, Calculator, Writer, Calc, Show Desktop, File Manager, Terminal, Text Editor, System Settings across GNOME/Zorin, KDE, XFCE, Cinnamon, MATE & Flatpak), plus an **Installed Apps picker** and file browser.
+  - **Insert Text**: Multiline text editor with full Unicode / special character support (`äöüÄÖÜß`), using clipboard + `Ctrl+V` (or `Ctrl+Shift+V` for terminals) via a virtual kernel keyboard (`/dev/uinput`) on Wayland and `xdotool` on X11, with optional clipboard restoration.
+- **160×43 LCD Display (G15 / G510)** — directly via `/dev/hidraw*`, no `g15daemon` required:
+  - **Round button left of the display (`LCD1`)**: Cycles through all enabled LCD views:
+    - *System Monitor* (Clock, CPU frequency, per-core CPU bars, CPU temp, GPU temp/usage, RAM % & bar, Network Up/Down with selectable network interface — every widget individually toggleable)
+    - *Profile & G-Keys Overview*
+    - *Large Digital Clock & Date*
+    - *Stopwatch & Countdown Timer*
+    - *Spotify / Media (MPRIS2)*: Displays current track, previous track (from history), and next track (if supported via `TrackList`/history, otherwise playback progress bar) with 4-button controls: **Button 1 = Play/Pause**, **Button 2 = Stop**, **Button 3 = Previous (`<<`)**, **Button 4 = Next (`>>`)**.
+  - **4 softkey buttons directly beneath the display (`LCD2`–`LCD5`)**: Context-sensitive actions matching the labels shown along the bottom edge of the LCD.
+  - **Automatic Volume Bar Overlay**: Synced with system volume (PipeWire/PulseAudio), pops up on volume/mute changes and auto-hides after 2 seconds (configurable).
+  - **Live GUI Preview** (including interactive virtual bezel buttons) & **LCD/Keyboard backlight brightness controls**.
+- **Background Listener, System Tray & Lock-Screen Protection**: Runs quietly in the tray, automatically blocks G-keys and notifications while the screen is locked, and includes a 1-click **Autostart** toggle in Settings.
+- **Profile Import & Export**: Export/import single profiles (`M1`/`M2`/`M3`) or a full backup (`.json`) for easy backup or migration to another PC.
+
+### Installation (Zorin OS / Ubuntu / Linux Mint / Debian)
+
+#### Option 1 – Easiest: Prebuilt `.deb` Package (no `git`, no build tools required)
+1. Download **`g105-manager_1.2.0_all.deb`** (~56 KB) from the [GitHub Releases](https://github.com/itseogo/g105-manager/releases) page.
+2. **Double-click** the `.deb` file to install via Software Center *(or run `sudo apt install ./g105-manager_1.2.0_all.deb` in a terminal)*.
+3. Done! `udev` rules, permissions, and the application menu entry are configured automatically. You can enable **Autostart** directly inside the app under *Settings*.
+
+#### Option 2 – From Git Repository
+
+```bash
+git clone https://github.com/itseogo/g105-manager.git
+cd g105-manager
+chmod +x install.sh
+./install.sh
+```
+
+### Usage & Diagnostics
+
+```bash
+# Launch GUI (or open from your desktop application menu)
+g105-manager               # when installed via .deb
+./g105-manager.py          # when running from git checkout
+
+# Start minimized in system tray
+./g105-manager.py --minimized
+
+# Inspect detected G105/G15/G510 interfaces & permissions
+./g105-manager.py --probe
+
+# Live-test raw key presses (G1–G18 / M1–M3 / LCD1–LCD5) in terminal
+./g105-manager.py --debug-hid
+```
+
+### License
+
+Licensed under the **MIT License** — see [LICENSE](LICENSE).
+Anyone is free to use, modify, and share this software or parts of it, provided the copyright notice (`Copyright (c) 2026 Itseogo`) and license notice are preserved.
+
+---
+
+<a id="deutsch"></a>
+## Deutsch
+
+Ein leichtgewichtiges Linux-Desktop-Tool in Python (PyQt5), mit dem du deine **Logitech G105** (`046d:c248`), **Logitech G15 / G15 Refresh** (`046d:c227` / `046d:c222`) und **Logitech G510 / G510s** (`046d:c22d` / `046d:c22e`) inklusive Makro-Tasten, Profilen und LCD-Display weiter unter Linux nutzen kannst – **da der Hersteller keinen offiziellen Linux-Support bietet**.
+
+Optimiert für **Zorin OS, Ubuntu, Linux Mint, Debian** und weitere Linux-Desktops (**GNOME, KDE, XFCE, Cinnamon, MATE** unter **Wayland & X11**).
+
+### Unterstützte Tastaturen
 
 | Modell | G-Tasten | LCD (160×43) | USB-ID (G-/M-Tasten) | Treiber / Zugriff |
 |---|---|---|---|---|
@@ -11,106 +96,62 @@ Ein leichtgewichtiges Linux-Desktop-Tool in Python (PyQt5) für die **Logitech G
 | **Logitech G15 Original (v1)** | 18 (`G1`–`G18`) | Ja | `046d:c222` | Kernel `hid-lg-g15` (`evdev`) + `hidraw` |
 | **Logitech G510 / G510s** | 18 (`G1`–`G18`) | Ja | `046d:c22d` / `046d:c22e` | Kernel `hid-lg-g15` (`evdev`) + `hidraw` |
 
-## Funktionen
+### Funktionen
 
-- **Tastatur-Modell-Auswahl (gespeichert in `config.json`)**: Wähle oben in der Oberfläche oder in den Einstellungen zwischen *Automatisch erkennen*, *G105 (6G)*, *G15 v2 (6G + LCD)*, *G15 v1 (18G + LCD)* und *G510 / G510s (18G + LCD)*. Bei 18-Tasten-Modellen erscheinen automatisch **G1–G18** inkl. Gruppen-Filter (`G1–G6`, `G7–G12`, `G13–G18`).
+- **Tastatur-Modell-Auswahl (gespeichert in `config.json`)**: Wähle zwischen *Automatisch erkennen*, *G105 (6G)*, *G15 v2 (6G + LCD)*, *G15 v1 (18G + LCD)* und *G510 / G510s (18G + LCD)*. Bei 18-Tasten-Modellen erscheinen automatisch **G1–G18** inkl. Gruppen-Filter (`G1–G6`, `G7–G12`, `G13–G18`).
 - **Profile M1, M2, M3**: Wechsel direkt in der Oberfläche, über das System-Tray-Menü oder per echter **M1–M3-Taste** an der Tastatur (inkl. M1–M3-LED-Synchronisation).
 - **Belegung der Tasten G1–G6 bzw. G1–G18** pro Profil:
-  - **Programm starten** (inkl. **distributionsübergreifender Vorwahl** für Standard-Browser, E-Mail, Taschenrechner, Schreib-/Tabellenprogramm, Desktop-Ansicht, Dateimanager, Terminal, Texteditor & Einstellungen für GNOME/Zorin, KDE, XFCE, Cinnamon, MATE & Flatpak – plus **„App wählen…“**-Dialog für alle installierten Linux-Programme und Datei-Auswahl).
-  - **Text einfügen** (mehrzeiliges Textfeld mit voller Unterstützung für Umlaute `äöüÄÖÜß` und Sonderzeichen).
-  - **Testen-Button** pro Taste zum direkten Ausprobieren.
-- **Hintergrund-Listener & System-Tray-Icon** für Zorin OS (nutzt den integrierten Zorin AppIndicator).
-- **Wayland- & X11-kompatibles Einfügen**:
-  - Standardmodus *Zwischenablage + Strg+V* (bzw. *Strg+Umschalt+V* für Terminals) nutzt `xclip`/`wl-copy` + eine virtuelle Kernel-Tastatur (`/dev/uinput`) unter Wayland sowie `xdotool` unter X11/XWayland.
-  - Optionales Wiederherstellen der vorherigen Zwischenablage.
+  - **Programm starten**: distributionsübergreifende Vorwahl für Standard-Browser, E-Mail, Taschenrechner, Schreib-/Tabellenprogramm, Desktop-Ansicht, Dateimanager, Terminal, Texteditor & Einstellungen (GNOME/Zorin, KDE, XFCE, Cinnamon, MATE & Flatpak) – plus **„App wählen…“**-Dialog für alle installierten Linux-Programme und Datei-Auswahl.
+  - **Text einfügen**: mehrzeiliges Textfeld mit voller Unterstützung für Umlaute (`äöüÄÖÜß`) und Sonderzeichen über *Zwischenablage + Strg+V* (bzw. *Strg+Umschalt+V* für Terminals) via `/dev/uinput` unter Wayland sowie `xdotool` unter X11/XWayland, inkl. optionaler Wiederherstellung der Zwischenablage.
 - **G15 / G510 160×43 LCD-Display** – direkt über `/dev/hidraw*` ohne `g15daemon`:
   - **Runde Taste links neben dem Display (`LCD1`)**: schaltet durch alle aktivierten Display-Menüs (jede Ansicht einzeln aktivier-/deaktivierbar):
-    - *System-Monitor* (Uhrzeit, CPU-Frequenz, CPU-Kern-Balken, CPU-Temperatur, GPU-Temp/Auslastung, RAM-% & Balken, Netzwerk Up/Down – alle Elemente einzeln schaltbar)
+    - *System-Monitor* (Uhrzeit, CPU-Frequenz, CPU-Kern-Balken, CPU-Temperatur, GPU-Temp/Auslastung, RAM-% & Balken, Netzwerk Up/Down mit wählbarer Netzwerkkarte – alle Elemente einzeln schaltbar)
     - *Profil & G-Tasten Übersicht*
     - *Große Uhr & Datum*
     - *Stoppuhr & Countdown-Timer*
     - *Spotify / Media (MPRIS2)*: zeigt aktuellen Titel, vorherigen Titel (Verlauf) sowie nächsten Titel (bei `TrackList`/Verlauf, sonst Fortschrittsbalken) inkl. Steuerung über die 4 Tasten: **Taste 1 = Play/Pause**, **Taste 2 = Stop**, **Taste 3 = Vorheriger Track (`<<`)**, **Taste 4 = Nächster Track (`>>`)**.
-  - **4 Softkey-Tasten direkt unter dem Display (`LCD2`–`LCD5`)**: lösen die jeweils am unteren Displayrand angezeigte Aktion aus – z. B. bei Spotify **PLAY/PAUSE, STOP, <<, >>**, bei der Stoppuhr **START/STOP, RUNDE/+1m, RESET, TIMER/STOPP**, bei der Profil-Übersicht **M1 / M2 / M3 / Bank** und bei Uhr/Monitor **Profil / Invertieren / Lautstärke / Helligkeit**.
+  - **4 Softkey-Tasten direkt unter dem Display (`LCD2`–`LCD5`)**: lösen die jeweils am unteren Displayrand angezeigte Aktion aus.
   - **Automatischer Lautstärke-Balken**: synchron mit der System-Lautstärke (PipeWire/PulseAudio), blendet sich bei jeder Lautstärkeänderung ein und verschwindet nach 2 Sekunden (konfigurierbar) automatisch wieder.
-  - **G-Tasten-Feedback-Overlay**, **Display-Invertierung**, **Live-Vorschau inkl. virtueller 5 Display-Tasten in der GUI** und **Helligkeitsregler** für LCD- & Tastaturbeleuchtung.
-- **HID-/evdev-Diagnose & Live-Monitor** (in der GUI sowie im Terminal per `--probe` / `--debug-hid`).
-- **Konfiguration & Umzug (Import / Export)**: wird unter `~/.config/g105-manager/config.json` gespeichert. Über die Buttons **Importieren…** und **Exportieren ▾** in der Fußleiste lassen sich sowohl **einzelne Profile (M1/M2/M3)** als auch ein **komplettes Backup** (alle Profile, Tastatur-Modell, LCD- & Systemeinstellungen) als `.json` sichern und wieder einlesen.
+  - **Live-Vorschau inkl. virtueller 5 Display-Tasten in der GUI** und **Helligkeitsregler** für LCD- & Tastaturbeleuchtung.
+- **Hintergrund-Listener, System-Tray & Sperrbildschirm-Schutz**: läuft im System-Tray, sperrt G-Tasten & Benachrichtigungen automatisch bei gesperrtem Bildschirm und bietet 1-Klick-Autostart in den Einstellungen.
+- **Konfiguration & Umzug (Import / Export)**: gespeichert unter `~/.config/g105-manager/config.json`; Einzelprofile (`M1`/`M2`/`M3`) und Komplett-Backups lassen sich als `.json` exportieren und wieder importieren.
 
----
+### Installation auf Zorin OS / Ubuntu / Linux Mint / Debian
 
-## Installation auf Zorin OS / Ubuntu / Linux Mint / Debian
-
-### Option 1 – Am einfachsten: Fertiges `.deb`-Paket (kein `git`, keine Zusatz-Tools nötig!)
-1. Auf der [GitHub-Releases-Seite](https://github.com/itseogo/g105-manager/releases) die Datei **`g105-manager_1.2.0_all.deb`** (~55 KB) herunterladen.
+#### Option 1 – Am einfachsten: Fertiges `.deb`-Paket (kein `git`, keine Zusatz-Tools nötig!)
+1. Auf der [GitHub-Releases-Seite](https://github.com/itseogo/g105-manager/releases) die Datei **`g105-manager_1.2.0_all.deb`** (~56 KB) herunterladen.
 2. **Doppelklick** auf die `.deb`-Datei im Dateimanager → **Installieren** *(oder im Terminal: `sudo apt install ./g105-manager_1.2.0_all.deb`)*.
 3. Fertig! Die `udev`-Regeln, Rechte und der Startmenü-Eintrag werden vollautomatisch eingerichtet. Den **Autostart** kannst du anschließend direkt in der App unter *Einstellungen* per Häkchen aktivieren.
 
-### Option 2 – Direkt aus dem Git-Repository
-
-Terminal öffnen und folgende Befehle ausführen:
+#### Option 2 – Direkt aus dem Git-Repository
 
 ```bash
-# 1. Repository herunterladen
 git clone https://github.com/itseogo/g105-manager.git
 cd g105-manager
-
-# 2. Installationsskript ausführen
 chmod +x install.sh
 ./install.sh
 ```
 
-Was `install.sh` automatisch erledigt:
-1. Installiert die benötigten `apt`-Pakete (`python3-pyqt5`, `python3-hid`, `xdotool`, `xclip`, `wl-clipboard`).
-2. Richtet die udev-Regel `/etc/udev/rules.d/99-logitech-g105.rules` ein (Zugriff ohne dauerhafte Root-Rechte für G105, G15, G15-LEDs und `/dev/uinput`) und lädt `udev` neu.
-3. Legt einen Programmstarter im **Zorin-Menü** an.
-4. Fragt optional, ob ein **Autostart-Eintrag** unter `~/.config/autostart/g105-manager.desktop` (startet minimiert im System-Tray) angelegt werden soll.
-
 > **Hinweis:** Nach dem erstmaligen Einrichten der udev-Regel die Tastatur ggf. einmal kurz ab- und wieder anstecken, falls der Zugriff nicht sofort aktiv ist.
 
----
-
-## Starten & Diagnose
-
-Nach der Installation einfach über das **Zorin-Menü („Logitech G105 Manager“)** starten oder im Terminal:
+### Starten, Updates & Deinstallation
 
 ```bash
-# Grafische Oberfläche starten
+# Grafische Oberfläche starten (oder über das Startmenü)
 ./g105-manager.py
 
-# Direkt minimiert im System-Tray starten (Autostart-Modus)
+# Direkt minimiert im System-Tray starten
 ./g105-manager.py --minimized
 
-# Erkannte G105-/G15-Interfaces und Zugriffsrechte prüfen
+# Erkannte Interfaces & Zugriffsrechte prüfen / Live-Test
 ./g105-manager.py --probe
-
-# Live-Test: Tastendrücke (G1–G6 / M1–M3) direkt im Terminal anzeigen
 ./g105-manager.py --debug-hid
-```
 
-## Updates holen
-
-```bash
-cd g105-manager
+# Updates holen (bei Git-Installation)
 git pull
 ```
 
-## Technischer Hintergrund
-
-### Logitech G105 (`046d:c248`)
-- **Interface 0**: Standard-Tastatur.
-- **Interface 1** (Vendor Usage Page `0xff00`): Makro- und Profil-Tasten über HID-Input-Report `0x03` (`[0x03, G-Bitmaske, M-Bitmaske]`):
-  - `G1`=`0x01`, `G2`=`0x02`, `G3`=`0x04`, `G4`=`0x08`, `G5`=`0x10`, `G6`=`0x20`
-  - `M1`=`0x01`, `M2`=`0x02`, `M3`=`0x04`, `MR`=`0x08`
-
-### Logitech G15 Refresh / v2 (`046d:c226` + `046d:c227`) & G15 v1 (`046d:c222`)
-Die G15 Refresh besitzt einen internen USB-Hub mit **zwei getrennten USB-Geräten**:
-- **`046d:c226`** (*G15 Refresh Keyboard*): normale Tastatur + Medientasten.
-- **`046d:c227`** (*G15 GamePanel LCD*): **G1–G6, M1–M3, MR, LCD und M-LEDs**.
-  - Unter Linux (Kernel ≥ 5.5) übernimmt der Kernel-Treiber `hid-lg-g15` automatisch das Gerät und stellt `/dev/input/eventX` (`KEY_MACRO1`–`KEY_MACRO6`, `KEY_MACRO_PRESET1`–`3`) sowie `/sys/class/leds/g15::macro_preset{1,2,3}/brightness` bereit.
-  - Ohne `hid-lg-g15` liest das Tool alternativ direkt vom `hidraw`-Interface (`Report 0x02`).
-
-## Deinstallation
-
+Deinstallation (bei `.deb`: `sudo apt remove g105-manager`, bei `install.sh`):
 ```bash
 rm -f ~/.local/share/applications/g105-manager.desktop \
       ~/.config/autostart/g105-manager.desktop \
@@ -121,8 +162,12 @@ sudo udevadm control --reload-rules
 rm -rf ~/.config/g105-manager
 ```
 
-## Lizenz
+### Technischer Hintergrund
+
+- **Logitech G105 (`046d:c248`)**: Interface 0 = Standard-Tastatur, Interface 1 (Usage Page `0xff00`) = Makro-/Profil-Tasten über HID-Input-Report `0x03` (`[0x03, G-Maske, M-Maske]`).
+- **Logitech G15 Refresh (`046d:c226` + `046d:c227`), G15 v1 (`046d:c222`) & G510 (`046d:c22d` / `046d:c22e`)**: Unter Linux (Kernel ≥ 5.5) übernimmt der Kernel-Treiber `hid-lg-g15` die G-Tasten (`KEY_MACRO1`–`KEY_MACRO18`), M-Tasten (`KEY_MACRO_PRESET1`–`3`), LCD-Tasten (`KEY_KBD_LCD_MENU1`–`5`) und `/sys/class/leds/g15::*`; das 160×43-LCD wird direkt über `/dev/hidraw*` (`Report 0x03`, 992 Bytes) beschrieben.
+
+### Lizenz
 
 Dieses Projekt steht unter der **MIT-Lizenz** – siehe [LICENSE](LICENSE).
 Jeder darf die Software und Teile davon frei nutzen, verändern und weitergeben, solange der Copyright-Hinweis (`Copyright (c) 2026 Itseogo`) und der Lizenztext erhalten bleiben.
-
