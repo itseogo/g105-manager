@@ -1,10 +1,18 @@
-# Logitech G105 Manager für Zorin OS (Linux)
+# Logitech G105 & G15 Manager für Zorin OS (Linux)
 
-Ein leichtgewichtiges Linux-Desktop-Tool in Python (PyQt5) für die **Logitech G105 Gaming-Tastatur** (`USB 046d:c248`), optimiert für **Zorin OS (Ubuntu-Basis, GNOME, Wayland & X11)**.
+Ein leichtgewichtiges Linux-Desktop-Tool in Python (PyQt5) für die **Logitech G105** (`046d:c248`) und **Logitech G15 / G15 Refresh** (`046d:c227` / `046d:c222`), optimiert für **Zorin OS (Ubuntu-Basis, GNOME, Wayland & X11)**.
+
+## Unterstützte Tastaturen
+
+| Modell | USB-ID (G-/M-Tasten) | Treiber / Zugriff |
+|---|---|---|
+| **Logitech G105** | `046d:c248` (Interface 1) | `hidapi` / `/dev/hidraw*` |
+| **Logitech G15 Refresh (v2)** | `046d:c227` (G15 GamePanel LCD) | Kernel `hid-lg-g15` (`evdev`) + `hidraw`-Fallback |
+| **Logitech G15 Original (v1)** | `046d:c222` | Kernel `hid-lg-g15` (`evdev`) |
 
 ## Funktionen
 
-- **Profile M1, M2, M3**: Wechsel direkt in der Oberfläche, über das System-Tray-Menü oder per echter **M1–M3-Taste** an der Tastatur (inkl. optionaler M-LED-Synchronisation).
+- **Profile M1, M2, M3**: Wechsel direkt in der Oberfläche, über das System-Tray-Menü oder per echter **M1–M3-Taste** an der Tastatur (inkl. M1–M3-LED-Synchronisation).
 - **Belegung der Tasten G1–G6** pro Profil:
   - **Programm starten** (inkl. Datei-Auswahldialog, Argument- und `~`/`$HOME`-Unterstützung via `subprocess.Popen`).
   - **Text einfügen** (mehrzeiliges Textfeld mit voller Unterstützung für Umlaute `äöüÄÖÜß` und Sonderzeichen).
@@ -13,41 +21,61 @@ Ein leichtgewichtiges Linux-Desktop-Tool in Python (PyQt5) für die **Logitech G
 - **Wayland- & X11-kompatibles Einfügen**:
   - Standardmodus *Zwischenablage + Strg+V* (bzw. *Strg+Umschalt+V* für Terminals) nutzt `xclip`/`wl-copy` + eine virtuelle Kernel-Tastatur (`/dev/uinput`) unter Wayland sowie `xdotool` unter X11/XWayland.
   - Optionales Wiederherstellen der vorherigen Zwischenablage.
-- **HID-Diagnose & Live-Monitor** (GUI + CLI `--probe` / `--debug-hid`).
-- **Konfiguration**: wird sauber unter `~/.config/g105-manager/config.json` gespeichert.
+- **HID-/evdev-Diagnose & Live-Monitor** (in der GUI sowie im Terminal per `--probe` / `--debug-hid`).
+- **Konfiguration**: wird unter `~/.config/g105-manager/config.json` gespeichert.
 
-## Installation auf Zorin OS
+---
+
+## Installation auf Zorin OS / Ubuntu
+
+Terminal öffnen und folgende Befehle ausführen:
 
 ```bash
+# 1. Repository herunterladen
+git clone https://github.com/itseogo/g105-manager.git
+cd g105-manager
+
+# 2. Installationsskript ausführen
 chmod +x install.sh
 ./install.sh
 ```
 
-Das Skript:
-1. installiert die benötigten `apt`-Pakete (`python3-pyqt5`, `python3-hid`, `xdotool`, `xclip`, `wl-clipboard`),
-2. richtet die udev-Regel `/etc/udev/rules.d/99-logitech-g105.rules` ein und lädt `udev` neu,
-3. legt einen Starter im Zorin-Menü an,
-4. erstellt auf Wunsch den Autostart-Eintrag unter `~/.config/autostart/g105-manager.desktop`.
+Was `install.sh` automatisch erledigt:
+1. Installiert die benötigten `apt`-Pakete (`python3-pyqt5`, `python3-hid`, `xdotool`, `xclip`, `wl-clipboard`).
+2. Richtet die udev-Regel `/etc/udev/rules.d/99-logitech-g105.rules` ein (Zugriff ohne dauerhafte Root-Rechte für G105, G15, G15-LEDs und `/dev/uinput`) und lädt `udev` neu.
+3. Legt einen Programmstarter im **Zorin-Menü** an.
+4. Fragt optional, ob ein **Autostart-Eintrag** unter `~/.config/autostart/g105-manager.desktop` (startet minimiert im System-Tray) angelegt werden soll.
 
-> **Hinweis:** Nach dem erstmaligen Einrichten der udev-Regel die Logitech G105 ggf. einmal kurz aus- und wieder einstecken.
+> **Hinweis:** Nach dem erstmaligen Einrichten der udev-Regel die Tastatur ggf. einmal kurz ab- und wieder anstecken, falls der Zugriff nicht sofort aktiv ist.
+
+---
 
 ## Starten & Diagnose
+
+Nach der Installation einfach über das **Zorin-Menü („Logitech G105 Manager“)** starten oder im Terminal:
 
 ```bash
 # Grafische Oberfläche starten
 ./g105-manager.py
 
-# Direkt im System-Tray starten (Autostart-Modus)
+# Direkt minimiert im System-Tray starten (Autostart-Modus)
 ./g105-manager.py --minimized
 
-# Erkannte hidraw-Interfaces der G105 (046d:c248) anzeigen
+# Erkannte G105-/G15-Interfaces und Zugriffsrechte prüfen
 ./g105-manager.py --probe
 
-# Live-HID-Pakete (G1–G6 / M1–M3) im Terminal anzeigen
+# Live-Test: Tastendrücke (G1–G6 / M1–M3) direkt im Terminal anzeigen
 ./g105-manager.py --debug-hid
 ```
 
-## Technischer Hintergrund (Logitech G105 & G15)
+## Updates holen
+
+```bash
+cd g105-manager
+git pull
+```
+
+## Technischer Hintergrund & VirtualBox-Hinweis
 
 ### Logitech G105 (`046d:c248`)
 - **Interface 0**: Standard-Tastatur.
@@ -58,7 +86,19 @@ Das Skript:
 ### Logitech G15 Refresh / v2 (`046d:c226` + `046d:c227`) & G15 v1 (`046d:c222`)
 Die G15 Refresh besitzt einen internen USB-Hub mit **zwei getrennten USB-Geräten**:
 - **`046d:c226`** (*G15 Refresh Keyboard*): normale Tastatur + Medientasten.
-- **`046d:c227`** (*G15 Gamepanel LCD*): **G1–G6, M1–M3, MR, LCD und M-LEDs**.
+- **`046d:c227`** (*G15 GamePanel LCD*): **G1–G6, M1–M3, MR, LCD und M-LEDs**.
   - Unter Linux (Kernel ≥ 5.5) übernimmt der Kernel-Treiber `hid-lg-g15` automatisch das Gerät und stellt `/dev/input/eventX` (`KEY_MACRO1`–`KEY_MACRO6`, `KEY_MACRO_PRESET1`–`3`) sowie `/sys/class/leds/g15::macro_preset{1,2,3}/brightness` bereit.
   - Ohne `hid-lg-g15` liest das Tool alternativ direkt vom `hidraw`-Interface (`Report 0x02`).
-  - **VirtualBox-Hinweis**: Beide USB-Geräte (`046d:c226` **und** `046d:c227`) müssen an die VM durchgereicht werden!
+- **VirtualBox-Hinweis**: In den VM-Einstellungen unter **USB** den **USB-3.0-(xHCI)-Controller** wählen und einen USB-Filter für `046d:c227` (G15 GamePanel LCD) hinzufügen.
+
+## Deinstallation
+
+```bash
+rm -f ~/.local/share/applications/g105-manager.desktop \
+      ~/.config/autostart/g105-manager.desktop \
+      ~/.local/share/icons/hicolor/scalable/apps/g105-manager.svg
+sudo rm -f /etc/udev/rules.d/99-logitech-g105.rules
+sudo udevadm control --reload-rules
+# Optional Konfiguration löschen:
+rm -rf ~/.config/g105-manager
+```
