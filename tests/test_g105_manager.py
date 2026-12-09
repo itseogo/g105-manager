@@ -24,7 +24,12 @@ from g105_manager import (
     PID_G15_V2_GKEYS,
     PID_G510_NO_AUDIO,
 )
-from g105_manager.actions import PROGRAM_PRESETS, ActionExecutor, parse_command_args
+from g105_manager.actions import (
+    PROGRAM_PRESETS,
+    ActionExecutor,
+    discover_installed_desktop_apps,
+    parse_command_args,
+)
 from g105_manager.config import (
     ACTION_NONE,
     ACTION_PROGRAM,
@@ -398,6 +403,21 @@ class TestActions(unittest.TestCase):
                     ok_d, msg_d = executor.launch_program("@show-desktop")
                     self.assertTrue(ok_d, msg_d)
                     m_desk.assert_called_once()
+
+            # Cross-distro preset fallback (e.g. KDE kcalc when gnome-calculator absent)
+            with mock.patch(
+                "g105_manager.actions.shutil.which",
+                side_effect=lambda name: "/usr/bin/kcalc" if name == "kcalc" else None,
+            ), mock.patch("g105_manager.actions.subprocess.Popen") as m_popen:
+                ok_c, msg_c = executor.launch_program("@calculator")
+                self.assertTrue(ok_c, msg_c)
+                self.assertIn("kcalc", msg_c)
+                m_popen.assert_called_once()
+
+            # Installed desktop apps discovery finds apps on Linux
+            apps = discover_installed_desktop_apps()
+            self.assertIsInstance(apps, list)
+            self.assertGreater(len(apps), 0)
         finally:
             executor.close()
 

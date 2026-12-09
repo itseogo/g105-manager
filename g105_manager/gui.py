@@ -33,6 +33,8 @@ from PyQt5.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QMainWindow,
     QMenu,
     QMessageBox,
@@ -61,7 +63,12 @@ from . import (
     __app_name__,
     __version__,
 )
-from .actions import PROGRAM_PRESETS, ActionExecutor, is_wayland_session
+from .actions import (
+    PROGRAM_PRESETS,
+    ActionExecutor,
+    discover_installed_desktop_apps,
+    is_wayland_session,
+)
 from .config import (
     ACTION_NONE,
     ACTION_PROGRAM,
@@ -227,6 +234,58 @@ class HidDiagnosticsDialog(QDialog):
         self.pkt_log.appendPlainText(f"[{ts}] ({len(packet):2d} B)  {hex_str}")
 
 
+class InstalledAppsDialog(QDialog):
+    """Searchable picker listing all installed Linux desktop applications (XDG/Flatpak/Snap)."""
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Installierte Anwendung auswählen")
+        self.resize(520, 440)
+        self.selected_name: str = ""
+        self.selected_command: str = ""
+
+        layout = QVBoxLayout(self)
+        layout.setSpacing(8)
+
+        self.search_edit = QLineEdit()
+        self.search_edit.setPlaceholderText("Anwendung suchen (z. B. Firefox, Spotify, Dolphin, Kate…)")
+        self.search_edit.textChanged.connect(self._filter_list)
+        layout.addWidget(self.search_edit)
+
+        self.list_widget = QListWidget()
+        self.list_widget.itemDoubleClicked.connect(self._accept_selected)
+        layout.addWidget(self.list_widget, stretch=1)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self._accept_selected)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+        self._apps = discover_installed_desktop_apps()
+        self._filter_list("")
+
+    def _filter_list(self, query: str) -> None:
+        q = query.strip().lower()
+        self.list_widget.clear()
+        for name, cmd in self._apps:
+            if q and q not in name.lower() and q not in cmd.lower():
+                continue
+            item = QListWidgetItem(f"{name}   ({cmd})")
+            item.setData(Qt.UserRole, (name, cmd))
+            self.list_widget.addItem(item)
+        if self.list_widget.count() > 0:
+            self.list_widget.setCurrentRow(0)
+
+    def _accept_selected(self) -> None:
+        item = self.list_widget.currentItem()
+        if item is None:
+            return
+        name, cmd = item.data(Qt.UserRole)
+        self.selected_name = name
+        self.selected_command = cmd
+        self.accept()
+
+
 class GKeyCard(QFrame):
     """Configuration card for a single G-key (G1–G6)."""
 
@@ -311,10 +370,15 @@ class GKeyCard(QFrame):
         cmd_row.setSpacing(8)
         self.command_edit = QLineEdit()
         self.command_edit.setPlaceholderText(
-            "Befehl oder Dateipfad, z. B. @browser, gnome-calculator, libreoffice --writer oder /pfad/skript.sh"
+            "Befehl oder Dateipfad, z. B. @browser, @calculator, @writer oder /pfad/skript.sh"
         )
         self.command_edit.textChanged.connect(self._on_command_text_changed)
         cmd_row.addWidget(self.command_edit, stretch=1)
+
+        pick_app_btn = QPushButton("App wählen…")
+        pick_app_btn.setToolTip("Aus allen auf diesem Linux-System installierten Programmen auswählen")
+        pick_app_btn.clicked.connect(self._pick_installed_app)
+        cmd_row.addWidget(pick_app_btn)
 
         browse_btn = QPushButton("Durchsuchen…")
         browse_btn.clicked.connect(self._browse_program)
@@ -322,8 +386,8 @@ class GKeyCard(QFrame):
         prog_layout.addLayout(cmd_row)
 
         prog_hint = QLabel(
-            "Tipp: Vorwahlen nutzen deine Zorin-Standardprogramme (@browser, @mail, @show-desktop) – "
-            "eigene Befehle, Argumente und ~ / $HOME werden ebenfalls unterstützt."
+            "Tipp: Vorwahlen (@browser, @mail, @calculator, @writer, @calc, @files, @terminal, @show-desktop) "
+            "funktionieren automatisch auf GNOME/Zorin, KDE, XFCE, Cinnamon, MATE & Flatpak."
         )
         prog_hint.setWordWrap(True)
         prog_hint.setObjectName("MutedHint")
@@ -368,6 +432,19 @@ class GKeyCard(QFrame):
 
         self.stack.addWidget(text_page)
         root.addWidget(self.stack)
+
+    def _pick_installed_app(self) -> None:
+        dlg = InstalledAppsDialog(self)
+        if dlg.exec_() == QDialog.Accepted and dlg.selected_command:
+            self._loading = True
+            try:
+                self.command_edit.setText(dlg.selected_command)
+                if not self.label_edit.text().strip():
+                    self.label_edit.setText(dlg.selected_name[:18])
+                self._sync_preset_combo_from_command(dlg.selected_command)
+            finally:
+                self._loading = False
+            self._on_any_change()
 
     def _browse_program(self) -> None:
         file_path, _ = QFileDialog.getOpenFileName(

@@ -19,7 +19,8 @@ import struct
 import subprocess
 import threading
 import time
-from typing import Any, Callable, Dict, Optional, Tuple
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .config import (
     ACTION_NONE,
@@ -49,20 +50,170 @@ _KEY_LEFTSHIFT = 42
 _KEY_V = 47
 _KEY_LEFTMETA = 125
 
-# Curated standard program presets for Zorin OS / GNOME / Ubuntu
+# Curated cross-distro standard program presets (GNOME / Zorin / KDE / XFCE / Mint / MATE / Flatpak)
 PROGRAM_PRESETS: Tuple[Tuple[str, str, str], ...] = (
-    # (Dropdown title, short key/LCD label, command)
+    # (Dropdown title, short key/LCD label, smart preset command)
     ("Browser (Standard-Browser)", "Browser", "@browser"),
     ("E-Mail-Programm (Standard)", "E-Mail", "@mail"),
-    ("Taschenrechner", "Rechner", "gnome-calculator"),
-    ("Schreibprogramm (LibreOffice Writer)", "Writer", "libreoffice --writer"),
-    ("Tabellenprogramm (LibreOffice Calc)", "Calc", "libreoffice --calc"),
+    ("Taschenrechner (GNOME / KDE / XFCE / …)", "Rechner", "@calculator"),
+    ("Schreibprogramm (Writer / OnlyOffice / …)", "Writer", "@writer"),
+    ("Tabellenprogramm (Calc / Gnumeric / …)", "Calc", "@calc"),
     ("Desktop-Ansicht (Desktop anzeigen)", "Desktop", "@show-desktop"),
-    ("Dateimanager / Explorer", "Dateien", "xdg-open ~"),
-    ("Terminal", "Terminal", "gnome-terminal"),
-    ("Texteditor", "Editor", "gnome-text-editor"),
-    ("System-Einstellungen", "Einstell.", "gnome-control-center"),
+    ("Dateimanager / Explorer", "Dateien", "@files"),
+    ("Terminal (System-Standard)", "Terminal", "@terminal"),
+    ("Texteditor (System-Standard)", "Editor", "@editor"),
+    ("System-Einstellungen (GNOME / KDE / XFCE / …)", "Einstell.", "@settings"),
 )
+
+# Fallback binary chains for cross-distro built-in presets
+_PRESET_FALLBACKS: Dict[str, Tuple[Optional[str], Tuple[Tuple[str, ...], ...], str]] = {
+    "@calculator": (
+        None,
+        (
+            ("gnome-calculator",),
+            ("kcalc",),
+            ("mate-calc",),
+            ("galculator",),
+            ("qalculate-gtk",),
+            ("speedcrunch",),
+            ("xcalc",),
+        ),
+        "Taschenrechner",
+    ),
+    "@writer": (
+        "application/vnd.oasis.opendocument.text",
+        (
+            ("libreoffice", "--writer"),
+            ("onlyoffice-desktopeditors",),
+            ("abiword",),
+            ("calligrawords",),
+        ),
+        "Schreibprogramm",
+    ),
+    "@calc": (
+        "application/vnd.oasis.opendocument.spreadsheet",
+        (
+            ("libreoffice", "--calc"),
+            ("gnumeric",),
+            ("onlyoffice-desktopeditors",),
+            ("calligrasheets",),
+        ),
+        "Tabellenprogramm",
+    ),
+    "@terminal": (
+        None,
+        (
+            ("x-terminal-emulator",),
+            ("gnome-terminal",),
+            ("konsole",),
+            ("xfce4-terminal",),
+            ("mate-terminal",),
+            ("tilix",),
+            ("alacritty",),
+            ("kitty",),
+            ("lxterminal",),
+            ("xterm",),
+        ),
+        "Terminal",
+    ),
+    "@editor": (
+        "text/plain",
+        (
+            ("gnome-text-editor",),
+            ("gedit",),
+            ("kate",),
+            ("kwrite",),
+            ("xed",),
+            ("mousepad",),
+            ("pluma",),
+            ("leafpad",),
+        ),
+        "Texteditor",
+    ),
+    "@settings": (
+        None,
+        (
+            ("gnome-control-center",),
+            ("systemsettings",),
+            ("systemsettings5",),
+            ("cinnamon-settings",),
+            ("xfce4-settings-manager",),
+            ("mate-control-center",),
+        ),
+        "System-Einstellungen",
+    ),
+}
+
+
+def discover_installed_desktop_apps() -> List[Tuple[str, str]]:
+    """Scan standard Linux XDG/Flatpak/Snap desktop entries -> sorted [(DisplayName, ExecCmd)]."""
+    search_dirs = [
+        Path.home() / ".local" / "share" / "applications",
+        Path("/usr/local/share/applications"),
+        Path("/usr/share/applications"),
+        Path("/var/lib/flatpak/exports/share/applications"),
+        Path.home() / ".local" / "share" / "flatpak" / "exports" / "share" / "applications",
+        Path("/var/lib/snapd/desktop/applications"),
+    ]
+    seen_names: dict[str, str] = {}
+    for d in search_dirs:
+        if not d.is_dir():
+            continue
+        for desktop_file in d.glob("*.desktop"):
+            name = ""
+            name_de = ""
+            exec_cmd = ""
+            no_display = False
+            hidden = False
+            in_main = False
+            try:
+                for raw_line in desktop_file.read_text(
+                    encoding="utf-8", errors="replace"
+                ).splitlines():
+                    line = raw_line.strip()
+                    if not line or line.startswith("#"):
+                        continue
+                    if line.startswith("["):
+                        in_main = line == "[Desktop Entry]"
+                        continue
+                    if not in_main or "=" not in line:
+                        continue
+                    k, v = line.split("=", 1)
+                    k = k.strip()
+                    v = v.strip()
+                    if k == "Name" and not name:
+                        name = v
+                    elif k == "Name[de]" and not name_de:
+                        name_de = v
+                    elif k == "Exec" and not exec_cmd:
+                        exec_cmd = v
+                    elif k == "NoDisplay" and v.lower() == "true":
+                        no_display = True
+                    elif k == "Hidden" and v.lower() == "true":
+                        hidden = True
+            except OSError:
+                continue
+
+            if no_display or hidden or not exec_cmd:
+                continue
+            display = name_de or name
+            if not display:
+                continue
+            # Strip XDG field codes (%u, %U, %f, %F, %i, %c, %k, etc.)
+            cleaned_parts = [
+                tok for tok in shlex.split(exec_cmd) if not (len(tok) == 2 and tok.startswith("%"))
+            ]
+            if not cleaned_parts:
+                continue
+            # If gtk-launch is available and desktop_file is a standard ID, gtk-launch handles Flatpak/Snap seamlessly
+            cmd_str = " ".join(
+                shlex.quote(p) if (" " in p or any(c in p for c in "'\"$&;()")) else p
+                for p in cleaned_parts
+            )
+            if display not in seen_names:
+                seen_names[display] = cmd_str
+
+    return sorted(seen_names.items(), key=lambda item: item[0].lower())
 
 # struct input_event on 64-bit Linux: long tv_sec, long tv_usec, uint16 type, uint16 code, int32 value
 _INPUT_EVENT_FORMAT = "llHHi"
@@ -387,6 +538,10 @@ class ActionExecutor:
             )
         if cleaned == "@show-desktop":
             return self._trigger_show_desktop()
+        if cleaned == "@files":
+            return self._launch_file_manager()
+        if cleaned in _PRESET_FALLBACKS:
+            return self._launch_cross_distro_preset(cleaned)
 
         try:
             args = parse_command_args(cleaned)
@@ -453,6 +608,77 @@ class ActionExecutor:
                 return False, f"{friendly} konnte nicht gestartet werden: {exc}"
 
         return False, f"Kein Starter (gtk-launch / xdg-open) für {friendly} gefunden."
+
+    def _launch_file_manager(self) -> Tuple[bool, str]:
+        """Open the home directory in the active Linux desktop's default file manager."""
+        home_dir = str(Path.home())
+        if shutil.which("xdg-open"):
+            try:
+                subprocess.Popen(
+                    ["xdg-open", home_dir],
+                    start_new_session=True,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                return True, "Dateimanager gestartet"
+            except OSError:
+                pass
+        for fm in ("nautilus", "dolphin", "thunar", "nemo", "caja", "pcmanfm"):
+            if shutil.which(fm):
+                subprocess.Popen(
+                    [fm, home_dir],
+                    start_new_session=True,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                return True, f"Dateimanager gestartet ({fm})"
+        return False, "Kein Dateimanager gefunden."
+
+    def _launch_cross_distro_preset(self, preset_key: str) -> Tuple[bool, str]:
+        """Launch a standard desktop app across GNOME, KDE, XFCE, Cinnamon, MATE, etc."""
+        mime_type, candidates, friendly = _PRESET_FALLBACKS[preset_key]
+
+        # 1. Try explicit installed binaries first for writer/calc/terminal/settings/calc
+        #    (or XDG default MIME handler first for editor/writer/calc when configured)
+        if mime_type and shutil.which("xdg-mime") and shutil.which("gtk-launch"):
+            try:
+                proc = subprocess.run(
+                    ["xdg-mime", "query", "default", mime_type],
+                    capture_output=True,
+                    text=True,
+                    timeout=1.5,
+                    check=False,
+                )
+                desktop_id = proc.stdout.strip()
+                if proc.returncode == 0 and desktop_id:
+                    subprocess.Popen(
+                        ["gtk-launch", desktop_id],
+                        start_new_session=True,
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                    )
+                    return True, f"{friendly} gestartet ({desktop_id})"
+            except (OSError, subprocess.SubprocessError):
+                pass
+
+        for argv in candidates:
+            if shutil.which(argv[0]):
+                try:
+                    subprocess.Popen(
+                        list(argv),
+                        start_new_session=True,
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                    )
+                    return True, f"{friendly} gestartet ({argv[0]})"
+                except OSError as exc:
+                    logger.debug("Preset candidate %s failed: %s", argv, exc)
+
+        return False, f"Kein installiertes Programm für '{friendly}' gefunden."
 
     def _trigger_show_desktop(self) -> Tuple[bool, str]:
         """Toggle Show Desktop (Super+D) natively on Wayland (uinput) or X11 (xdotool)."""
