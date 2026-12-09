@@ -31,6 +31,7 @@ from g105_manager.actions import (
     parse_command_args,
 )
 from g105_manager.config import (
+    ACTION_MACRO,
     ACTION_NONE,
     ACTION_PROGRAM,
     ACTION_TEXT,
@@ -51,6 +52,13 @@ from g105_manager.g15_lcd import (
     LCD_PAGE_SYSTEM,
     G15LcdController,
     LcdCanvas,
+)
+from g105_manager.macro_recorder import (
+    MR_STATE_ARMED,
+    MR_STATE_IDLE,
+    MR_STATE_RECORDING,
+    MacroRecordController,
+    format_macro_summary,
 )
 from g105_manager.media import MediaController, MediaState
 from g105_manager.hid_device import (
@@ -535,6 +543,117 @@ class TestGuiSmoke(unittest.TestCase):
                 win._shutdown()
                 win.close()
                 app.processEvents()
+
+
+class TestMacroRecorder(unittest.TestCase):
+    def test_format_macro_summary_chords_and_sequence(self) -> None:
+        ctrl_c = [
+            {"code": 29, "down": True, "delay_ms": 0},
+            {"code": 46, "down": True, "delay_ms": 15},
+            {"code": 46, "down": False, "delay_ms": 30},
+            {"code": 29, "down": False, "delay_ms": 10},
+        ]
+        self.assertEqual(format_macro_summary(ctrl_c), "Strg + C")
+
+        seq = [
+            {"code": 17, "down": True, "delay_ms": 0},
+            {"code": 17, "down": False, "delay_ms": 20},
+            {"code": 57, "down": True, "delay_ms": 40},
+            {"code": 57, "down": False, "delay_ms": 20},
+        ]
+        self.assertEqual(format_macro_summary(seq), "W → Leertaste")
+
+    def test_mr_state_machine_full_multi_macro_cycle(self) -> None:
+        led_states: list[bool] = []
+        saved_macros: list[tuple[str, list[dict]]] = []
+
+        ctrl = MacroRecordController(
+            set_mr_led=lambda on: led_states.append(on),
+            on_state_changed=lambda st, gk, msg: None,
+            on_macro_recorded=lambda gk, evs: saved_macros.append((gk, evs)),
+        )
+        ctrl.BLINK_INTERVAL_S = 0.04
+        sample_events = [
+            {"code": 29, "down": True, "delay_ms": 0},
+            {"code": 46, "down": True, "delay_ms": 10},
+            {"code": 46, "down": False, "delay_ms": 10},
+            {"code": 29, "down": False, "delay_ms": 10},
+        ]
+        try:
+            self.assertEqual(ctrl.state, MR_STATE_IDLE)
+
+            # 1. Press MR -> ARMED (MR LED solid ON)
+            ctrl.handle_mr_pressed()
+            self.assertEqual(ctrl.state, MR_STATE_ARMED)
+            self.assertIs(led_states[-1], True)
+
+            # 2. Press G1 -> RECORDING (MR LED starts blinking)
+            with mock.patch.object(ctrl._recorder, "start", return_value=1), mock.patch.object(
+                ctrl._recorder, "stop", return_value=sample_events
+            ):
+                self.assertTrue(ctrl.handle_g_key_in_mr_mode("G1"))
+                self.assertEqual(ctrl.state, MR_STATE_RECORDING)
+                self.assertEqual(ctrl.target_g_key, "G1")
+                __import__("time").sleep(0.10)
+
+                # 3. Press MR -> saves G1 macro and returns to ARMED (MR LED solid ON!)
+                ctrl.handle_mr_pressed()
+                self.assertEqual(ctrl.state, MR_STATE_ARMED)
+                self.assertIs(led_states[-1], True)
+                self.assertEqual(len(saved_macros), 1)
+                self.assertEqual(saved_macros[0][0], "G1")
+
+                # 4. Press G6 immediately -> RECORDING second macro
+                self.assertTrue(ctrl.handle_g_key_in_mr_mode("G6"))
+                self.assertEqual(ctrl.state, MR_STATE_RECORDING)
+                self.assertEqual(ctrl.target_g_key, "G6")
+
+                # 5. Press MR -> saves G6 and returns to ARMED (solid ON)
+                ctrl.handle_mr_pressed()
+                self.assertEqual(ctrl.state, MR_STATE_ARMED)
+                self.assertIs(led_states[-1], True)
+                self.assertEqual(len(saved_macros), 2)
+                self.assertEqual(saved_macros[1][0], "G6")
+
+            # 6. Press MR once more in ARMED -> exits to IDLE (MR LED OFF)
+            ctrl.handle_mr_pressed()
+            self.assertEqual(ctrl.state, MR_STATE_IDLE)
+            self.assertIs(led_states[-1], False)
+        finally:
+            ctrl.shutdown()
+
+    def test_macro_playback_and_config_roundtrip(self) -> None:
+        events = [
+            {"code": 29, "down": True, "delay_ms": 0},
+            {"code": 46, "down": True, "delay_ms": 12},
+            {"code": 46, "down": False, "delay_ms": 12},
+            {"code": 29, "down": False, "delay_ms": 12},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = ConfigManager(path=Path(tmp) / "config.json")
+            cfg.set_binding(
+                "M1",
+                "G1",
+                {"type": ACTION_MACRO, "macro_events": events, "macro_use_delays": True},
+            )
+            cfg.save()
+            reloaded = ConfigManager(path=Path(tmp) / "config.json")
+            b = reloaded.get_binding("M1", "G1")
+            self.assertEqual(b["type"], ACTION_MACRO)
+            self.assertEqual(b["macro_events"], events)
+            self.assertTrue(b["macro_use_delays"])
+
+        executor = ActionExecutor()
+        try:
+            with mock.patch.object(
+                executor.uinput, "play_macro_events", return_value=True
+            ) as m_play:
+                ok, msg = executor.execute(b)
+                self.assertTrue(ok, msg)
+                self.assertIn("Strg + C", msg)
+                m_play.assert_called_once_with(events, use_delays=True)
+        finally:
+            executor.close()
 
 
 if __name__ == "__main__":
