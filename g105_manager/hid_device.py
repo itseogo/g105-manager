@@ -5,8 +5,8 @@ Supported hardware:
      - Input Report 0x03 (3 bytes): [0x03, g_mask, m_mask]
        * g_mask: G1=0x01 .. G6=0x20
        * m_mask: M1=0x01, M2=0x02, M3=0x04, MR=0x08
-     - Feature Report 0x06: M-LEDs [0x06, mask] (M1=0x10, M2=0x20, M3=0x40)
-     - Feature Report 0x09: Disable default F1–F6 mapping on Interface 0
+     - Feature Report 0x06 (2 bytes): M-LEDs [0x06, mask] (M1=0x01, M2=0x02, M3=0x04, MR=0x08)
+     - Feature Report 0x08 (7 bytes): Disable default F1–F6 mapping on Interface 0
 
   2. Logitech G15 Refresh / v2 (046d:c227) & G15 v1 (046d:c222):
      Note: On the G15 Refresh, the standard keyboard is 046d:c226 while the
@@ -47,11 +47,12 @@ from . import (
 
 logger = logging.getLogger(__name__)
 
-# Logitech G105 HID Report IDs and bitmasks
+# Logitech G105 HID Report IDs and bitmasks (verified against sidewinderd g105.cpp)
 REPORT_ID_G105_GM_KEYS = 0x03
 REPORT_ID_GM_KEYS = REPORT_ID_G105_GM_KEYS  # backwards-compatible alias
 FEATURE_REPORT_M_LEDS = 0x06
-FEATURE_REPORT_UNBIND_GKEYS = 0x09
+FEATURE_REPORT_UNBIND_GKEYS = 0x08
+FEATURE_REPORT_UNBIND_GKEYS_SIZE = 7
 
 # Logitech G15 v2 raw HID Report ID
 REPORT_ID_G15_V2_GM_KEYS = 0x02
@@ -73,10 +74,11 @@ M_KEY_BITS: Tuple[Tuple[int, str], ...] = (
 )
 
 M_LED_MASKS = {
-    "M1": 0x10,
-    "M2": 0x20,
-    "M3": 0x40,
+    "M1": 0x01,
+    "M2": 0x02,
+    "M3": 0x04,
 }
+G105_ALL_LEDS_MASK = 0x0F  # M1 (0x01) | M2 (0x02) | M3 (0x04) | MR (0x08)
 
 # Linux input-event-codes.h constants emitted by kernel `hid-lg-g15` (G15 v1/v2 & G510)
 EV_KEY = 0x01
@@ -615,10 +617,10 @@ class G105HidConnection:
         return False
 
     def disable_default_gkey_mapping(self) -> bool:
-        """Disable default hardware F1–F6 mapping on G105 (not needed on G15)."""
+        """Disable default hardware F1–F6 mapping on G105 (7-byte Feature Report 0x08)."""
         if self.product_id != PID_G105:
             return False
-        report = bytes([FEATURE_REPORT_UNBIND_GKEYS] + [0x00] * 12)
+        report = bytes([FEATURE_REPORT_UNBIND_GKEYS] + [0x00] * (FEATURE_REPORT_UNBIND_GKEYS_SIZE - 1))
         return self.send_feature_report(report)
 
     def set_profile_led(self, profile: str) -> bool:
@@ -639,8 +641,8 @@ class G105HidConnection:
         if self.product_id in EVDEV_LG_G15_PIDS or self._has_g15_sysfs_leds():
             return self._set_all_g15_sysfs_leds(on)
 
-        # Logitech G105 (046d:c248): Feature Report 0x06, mask 0xF0 = M1|M2|M3|MR
-        mask = 0xF0 if on else 0x00
+        # Logitech G105 (046d:c248): Feature Report 0x06, mask 0x0F = M1|M2|M3|MR (0x01..0x08)
+        mask = G105_ALL_LEDS_MASK if on else 0x00
         ok = self.send_feature_report(bytes([FEATURE_REPORT_M_LEDS, mask]))
         names = ["M1", "M2", "M3", "MR"]
         return (ok, names, []) if ok else (False, [], names)

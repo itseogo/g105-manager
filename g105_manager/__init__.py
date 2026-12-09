@@ -1,7 +1,7 @@
 """Logitech G105, G15 & G510 Macro, Profile & LCD Manager for Linux / Zorin OS."""
 
 __app_name__ = "Logitech G-Series Manager"
-__version__ = "1.2.3"
+__version__ = "1.2.4"
 
 VENDOR_ID = 0x046D
 PRODUCT_ID = 0xC248  # Logitech G105 (legacy constant)

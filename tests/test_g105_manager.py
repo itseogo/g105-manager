@@ -266,7 +266,15 @@ class TestG105ReportParser(unittest.TestCase):
             self.assertTrue(ok)
             self.assertEqual(ok_names, ["M1", "M2", "M3", "MR"])
             self.assertEqual(failed_names, [])
-            m_feat.assert_called_once_with(bytes([0x06, 0xF0]))
+            m_feat.assert_called_once_with(bytes([0x06, 0x0F]))
+
+            m_feat.reset_mock()
+            self.assertTrue(conn.set_profile_led("M1"))
+            m_feat.assert_called_once_with(bytes([0x06, 0x01]))
+
+            m_feat.reset_mock()
+            self.assertTrue(conn.disable_default_gkey_mapping())
+            m_feat.assert_called_once_with(bytes([0x08, 0, 0, 0, 0, 0, 0]))
 
 
 class TestG15Lcd(unittest.TestCase):
