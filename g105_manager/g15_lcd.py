@@ -945,7 +945,8 @@ class G15LcdController:
         # Regular pages
         if page == LCD_PAGE_SYSTEM:
             if now - self._last_stats_ts >= 0.9:
-                self._last_stats = self._stats_collector.sample()
+                net_iface = str(lcd_cfg.get("network_interface", "auto") or "auto")
+                self._last_stats = self._stats_collector.sample(net_interface=net_iface)
                 self._last_stats_ts = now
             self._draw_system_page(canvas, self._last_stats, cfg, lcd_cfg)
             return canvas, LCD_PAGE_TITLES[LCD_PAGE_SYSTEM]
@@ -1055,25 +1056,26 @@ class G15LcdController:
         # Vertical divider between CPU (left) and GPU/RAM/NET (right)
         c.draw_vline(79, 12, LCD_HEIGHT - 12, True)
 
-        # --- Right column (x = 83..159): RAM bar, GPU, Network Up/Down ---
-        cur_y = 14
+        # --- Right column (x = 83..159): RAM bar, GPU temp/usage, Network Up/Down ---
+        cur_y = 13
         if show_ram:
             c.draw_bar(83, cur_y, 75, 5, stats.ram_used_pct / 100.0, border=True)
-            cur_y += 8
+            cur_y += 6
 
         if show_gpu:
-            if stats.gpu_temp_c is not None or stats.gpu_usage_pct is not None:
-                g_parts = ["GPU"]
-                if stats.gpu_temp_c is not None:
-                    g_parts.append(f"{int(round(stats.gpu_temp_c))}°")
-                if stats.gpu_usage_pct is not None:
-                    g_parts.append(f"{int(round(stats.gpu_usage_pct))}%")
-                c.draw_text(83, cur_y, " ".join(g_parts), scale=1, max_width=76)
-                cur_y += 9
+            g_parts = ["GPU"]
+            if stats.gpu_temp_c is not None:
+                g_parts.append(f"{int(round(stats.gpu_temp_c))}°C")
+            if stats.gpu_usage_pct is not None:
+                g_parts.append(f"{int(round(stats.gpu_usage_pct))}%")
+            if len(g_parts) == 1:
+                g_parts.append("--°C")
+            c.draw_text(83, cur_y, " ".join(g_parts), scale=1, max_width=76)
+            cur_y += 8
 
         if show_net:
-            net_y_up = min(cur_y, 26)
-            net_y_dn = min(net_y_up + 9, 35)
+            net_y_up = min(cur_y, 27)
+            net_y_dn = min(net_y_up + 8, 35)
             c.draw_text(83, net_y_up, f"↑ {_format_rate(stats.net_up_kbps)}", scale=1, max_width=76)
             c.draw_text(83, net_y_dn, f"↓ {_format_rate(stats.net_down_kbps)}", scale=1, max_width=76)
 

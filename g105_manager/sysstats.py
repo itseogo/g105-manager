@@ -39,12 +39,26 @@ class SystemStats:
     net_up_kbps: float = 0.0
 
 
+def list_network_interfaces() -> List[str]:
+    """Return all available non-loopback Linux network interfaces from /sys/class/net."""
+    net_root = Path("/sys/class/net")
+    if not net_root.is_dir():
+        return []
+    ifaces: List[str] = []
+    for entry in sorted(net_root.iterdir()):
+        name = entry.name
+        if name == "lo":
+            continue
+        ifaces.append(name)
+    return ifaces
+
+
 class SystemStatsCollector:
     """Reads CPU, RAM, Network, and optional GPU/Temp stats from Linux sysfs & /proc."""
 
     def __init__(self) -> None:
         self._prev_cpu: dict[str, Tuple[int, int]] = {}
-        self._prev_net: Optional[Tuple[float, int, int]] = None
+        self._prev_net: Optional[Tuple[str, float, int, int]] = None
         self._last_gpu_poll: float = 0.0
         self._cached_gpu: Tuple[Optional[float], Optional[float], Optional[float]] = (
             None,
@@ -53,13 +67,13 @@ class SystemStatsCollector:
         )
         self._has_nvidia_smi: bool = shutil.which("nvidia-smi") is not None
 
-    def sample(self) -> SystemStats:
+    def sample(self, net_interface: str = "auto") -> SystemStats:
         stats = SystemStats()
         stats.cpu_total_pct, stats.cpu_cores_pct = self._read_cpu_usage()
         stats.cpu_freq_mhz = self._read_cpu_freq_mhz()
         stats.cpu_temp_c = self._read_cpu_temp()
         stats.ram_used_pct, stats.ram_used_gb, stats.ram_total_gb = self._read_ram()
-        stats.net_down_kbps, stats.net_up_kbps = self._read_network_kbps()
+        stats.net_down_kbps, stats.net_up_kbps = self._read_network_kbps(net_interface)
         stats.gpu_temp_c, stats.gpu_usage_pct, stats.gpu_vram_pct = self._read_gpu()
         return stats
 
@@ -186,10 +200,11 @@ class SystemStatsCollector:
         pct = 100.0 * used_kb / total_kb
         return pct, used_kb / (1024 * 1024), total_kb / (1024 * 1024)
 
-    def _read_network_kbps(self) -> Tuple[float, float]:
+    def _read_network_kbps(self, selected_iface: str = "auto") -> Tuple[float, float]:
         now = time.monotonic()
         rx_total = 0
         tx_total = 0
+        target = (selected_iface or "auto").strip()
         try:
             lines = Path("/proc/net/dev").read_text(encoding="utf-8").splitlines()[2:]
         except OSError:
@@ -200,8 +215,12 @@ class SystemStatsCollector:
                 continue
             iface, data = line.split(":", 1)
             iface = iface.strip()
-            if iface == "lo" or iface.startswith(("docker", "veth", "virbr")):
-                continue
+            if target != "auto":
+                if iface != target:
+                    continue
+            else:
+                if iface == "lo" or iface.startswith(("docker", "veth", "virbr")):
+                    continue
             cols = data.split()
             if len(cols) >= 9:
                 try:
@@ -210,12 +229,12 @@ class SystemStatsCollector:
                 except ValueError:
                     pass
 
-        if self._prev_net is None:
-            self._prev_net = (now, rx_total, tx_total)
+        if self._prev_net is None or self._prev_net[0] != target:
+            self._prev_net = (target, now, rx_total, tx_total)
             return 0.0, 0.0
 
-        prev_t, prev_rx, prev_tx = self._prev_net
-        self._prev_net = (now, rx_total, tx_total)
+        _, prev_t, prev_rx, prev_tx = self._prev_net
+        self._prev_net = (target, now, rx_total, tx_total)
         dt = max(0.05, now - prev_t)
         down_kbps = max(0.0, (rx_total - prev_rx) / 1024.0 / dt)
         up_kbps = max(0.0, (tx_total - prev_tx) / 1024.0 / dt)
@@ -290,6 +309,26 @@ class SystemStatsCollector:
                 if temp_c is not None or busy_pct is not None:
                     self._cached_gpu = (temp_c, busy_pct, vram_pct)
                     return self._cached_gpu
+
+        # 3. Fallback: scan /sys/class/hwmon directly for GPU drivers (amdgpu/nouveau/radeon/i915/xe)
+        hwmon_root = Path("/sys/class/hwmon")
+        gpu_drivers = ("amdgpu", "nouveau", "radeon", "i915", "xe", "nvidia")
+        if hwmon_root.is_dir():
+            for hdir in sorted(hwmon_root.glob("hwmon*")):
+                try:
+                    name = (hdir / "name").read_text(encoding="utf-8").strip().lower()
+                except OSError:
+                    continue
+                if any(drv in name for drv in gpu_drivers):
+                    tf = hdir / "temp1_input"
+                    if tf.is_file():
+                        try:
+                            val_c = int(tf.read_text(encoding="utf-8").strip()) / 1000.0
+                            if 0.0 < val_c < 130.0:
+                                self._cached_gpu = (val_c, None, None)
+                                return self._cached_gpu
+                        except (OSError, ValueError):
+                            pass
 
         self._cached_gpu = (None, None, None)
         return self._cached_gpu

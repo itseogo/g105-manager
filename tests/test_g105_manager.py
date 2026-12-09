@@ -54,7 +54,11 @@ from g105_manager.hid_device import (
     parse_evdev_event,
     parse_evdev_event_full,
 )
-from g105_manager.sysstats import SystemStatsCollector, read_system_volume
+from g105_manager.sysstats import (
+    SystemStatsCollector,
+    list_network_interfaces,
+    read_system_volume,
+)
 
 
 class TestConfigManager(unittest.TestCase):
@@ -302,8 +306,11 @@ class TestG15Lcd(unittest.TestCase):
             self.assertEqual(title, "Lautstärke")
             self.assertEqual(len(canvas.to_g15_packet()), LCD_PACKET_SIZE)
 
-            # System stats collector runs cleanly on Linux
-            stats = SystemStatsCollector().sample()
+            # System stats collector runs cleanly on Linux (auto & specific interface)
+            ifaces = list_network_interfaces()
+            self.assertIsInstance(ifaces, list)
+            collector = SystemStatsCollector()
+            stats = collector.sample(net_interface=ifaces[0] if ifaces else "auto")
             self.assertGreaterEqual(stats.ram_used_pct, 0.0)
             vol, _ = read_system_volume()
             if vol is not None:

@@ -77,6 +77,7 @@ def default_lcd_config() -> Dict[str, Any]:
         "volume_overlay": True,
         "volume_overlay_sec": 2.0,
         "gkey_overlay": True,
+        "network_interface": "auto",
         "pages": {
             "system": True,
             "profile": True,
@@ -160,6 +161,9 @@ def normalize_config(raw: Any) -> Dict[str, Any]:
                 )
             except (TypeError, ValueError):
                 pass
+        if isinstance(raw_lcd.get("network_interface"), str):
+            val = raw_lcd["network_interface"].strip()
+            lcd_cfg["network_interface"] = val or "auto"
         if isinstance(raw_lcd.get("pages"), dict):
             for p_key in lcd_cfg["pages"]:
                 if p_key in raw_lcd["pages"]:

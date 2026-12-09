@@ -92,6 +92,7 @@ from .hid_device import (
     has_g15_keyboard_without_gkeys,
 )
 from .icon import build_app_icon
+from .sysstats import SystemStatsCollector, list_network_interfaces
 
 logger = logging.getLogger(__name__)
 
@@ -984,6 +985,30 @@ class G105MainWindow(QMainWindow):
         for idx, chk in enumerate(self.lcd_widget_checks.values()):
             chk.stateChanged.connect(self._on_lcd_settings_changed)
             widgets_grid.addWidget(chk, idx // 2, idx % 2)
+
+        # Network interface selector for System-Monitor
+        net_row = QHBoxLayout()
+        net_row.setSpacing(6)
+        net_row.addWidget(QLabel("Netzwerkkarte:"))
+        self.net_iface_combo = QComboBox()
+        self.net_iface_combo.setToolTip(
+            "Wähle die Netzwerkkarte für die Upload/Download-Anzeige im System-Monitor"
+        )
+        self.net_iface_combo.currentIndexChanged.connect(self._on_lcd_settings_changed)
+        net_row.addWidget(self.net_iface_combo, stretch=1)
+
+        btn_refresh_net = QPushButton("⟳")
+        btn_refresh_net.setFixedWidth(30)
+        btn_refresh_net.setToolTip("Netzwerkkarten & Sensoren neu einlesen")
+        btn_refresh_net.clicked.connect(self._refresh_net_and_sensors)
+        net_row.addWidget(btn_refresh_net)
+        widgets_grid.addLayout(net_row, 4, 0, 1, 2)
+
+        self.sensor_status_lbl = QLabel()
+        self.sensor_status_lbl.setWordWrap(True)
+        self.sensor_status_lbl.setObjectName("MutedHint")
+        widgets_grid.addWidget(self.sensor_status_lbl, 5, 0, 1, 2)
+
         split_row.addWidget(widgets_group, stretch=1)
         layout.addLayout(split_row)
 
@@ -1208,6 +1233,7 @@ class G105MainWindow(QMainWindow):
             self.chk_page_clock,
             self.chk_page_stopwatch,
             self.chk_page_media,
+            self.net_iface_combo,
             self.slider_lcd_bl,
             self.slider_kbd_bl,
             *self.lcd_widget_checks.values(),
@@ -1229,6 +1255,9 @@ class G105MainWindow(QMainWindow):
 
             for key, chk in self.lcd_widget_checks.items():
                 chk.setChecked(bool(sw.get(key, True)))
+
+            self._populate_network_interfaces(str(lcd.get("network_interface", "auto")))
+            self._update_sensor_status_label()
 
             bl_names = {0: "Aus", 1: "Mittel", 2: "Hell"}
             lcd_bl = get_g15_backlight("lcd")
@@ -1264,8 +1293,42 @@ class G105MainWindow(QMainWindow):
         for key, chk in self.lcd_widget_checks.items():
             lcd["system_widgets"][key] = chk.isChecked()
 
+        lcd["network_interface"] = str(self.net_iface_combo.currentData() or "auto")
+
         self._dirty = True
         self._autosave_timer.start()
+        self.lcd_controller.request_redraw()
+
+    def _populate_network_interfaces(self, selected: str = "auto") -> None:
+        self.net_iface_combo.blockSignals(True)
+        try:
+            self.net_iface_combo.clear()
+            self.net_iface_combo.addItem("Alle aktiven (Automatisch)", "auto")
+            ifaces = list_network_interfaces()
+            for iface in ifaces:
+                self.net_iface_combo.addItem(iface, iface)
+            if selected and selected != "auto" and selected not in ifaces:
+                self.net_iface_combo.addItem(f"{selected} (nicht aktiv)", selected)
+            idx = self.net_iface_combo.findData(selected)
+            self.net_iface_combo.setCurrentIndex(idx if idx >= 0 else 0)
+        finally:
+            self.net_iface_combo.blockSignals(False)
+
+    def _update_sensor_status_label(self) -> None:
+        sample = SystemStatsCollector().sample()
+        cpu_txt = f"{int(round(sample.cpu_temp_c))}°C" if sample.cpu_temp_c is not None else "kein Sensor"
+        gpu_txt = f"{int(round(sample.gpu_temp_c))}°C" if sample.gpu_temp_c is not None else "kein Sensor"
+        extra = ""
+        if sample.gpu_temp_c is None and sample.cpu_temp_c is None:
+            extra = " (In VirtualBox werden physische Temp-Sensoren nicht durchgereicht – auf einem echten Linux-PC erscheinen echte °C-Werte automatisch.)"
+        self.sensor_status_lbl.setText(
+            f"Erkannte Sensoren: CPU-Temp: {cpu_txt} | GPU-Temp: {gpu_txt}{extra}"
+        )
+
+    def _refresh_net_and_sensors(self) -> None:
+        cur = str(self.cfg.lcd.get("network_interface", "auto"))
+        self._populate_network_interfaces(cur)
+        self._update_sensor_status_label()
         self.lcd_controller.request_redraw()
 
     def _on_backlight_changed(self, kind: str, level: int) -> None:
