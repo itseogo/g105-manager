@@ -23,7 +23,7 @@ Optimized for **Zorin OS, Ubuntu, Linux Mint, Debian** and other Linux desktops 
 ### Features
 
 - **Persistent Keyboard Model Selector**: Choose between *Auto-detect*, *G105 (6G)*, *G15 v2 (6G + LCD)*, *G15 v1 (18G + LCD)*, and *G510 / G510s (18G + LCD)*. 18-key models automatically unlock `G1`–`G18` with bank filters (`G1–G6`, `G7–G12`, `G13–G18`).
-- **Profiles M1, M2, M3**: Switch via the GUI, system tray menu, or physical **M1–M3** keys on the keyboard (including M1–M3 LED sync).
+- **Profiles M1, M2, M3**: Switch via the GUI, system tray menu, or physical **M1–M3** keys on the keyboard (including M1–M3 LED sync and a **5-second All-LED test** in Settings).
 - **Per-Key Actions (`G1`–`G6` / `G1`–`G18`)**:
   - **Launch Program**: Cross-distro standard presets (Default Browser, Email, Calculator, Writer, Calc, Show Desktop, File Manager, Terminal, Text Editor, System Settings across GNOME/Zorin, KDE, XFCE, Cinnamon, MATE & Flatpak), plus an **Installed Apps picker** and file browser.
   - **Insert Text**: Multiline text editor with full Unicode / special character support (`äöüÄÖÜß`), using clipboard + `Ctrl+V` (or `Ctrl+Shift+V` for terminals) via a virtual kernel keyboard (`/dev/uinput`) on Wayland and `xdotool` on X11, with optional clipboard restoration.
@@ -43,8 +43,8 @@ Optimized for **Zorin OS, Ubuntu, Linux Mint, Debian** and other Linux desktops 
 ### Installation (Zorin OS / Ubuntu / Linux Mint / Debian)
 
 #### Option 1 – Easiest: Prebuilt `.deb` Package (no `git`, no build tools required)
-1. Download **`g105-manager_1.2.2_all.deb`** (~56 KB) from the [GitHub Releases](https://github.com/itseogo/g105-manager/releases/latest) page.
-2. **Double-click** the `.deb` file to install via Software Center *(or run `sudo apt install ./g105-manager_1.2.2_all.deb` in a terminal)*.
+1. Download **`g105-manager_1.2.3_all.deb`** (~57 KB) from the [GitHub Releases](https://github.com/itseogo/g105-manager/releases/latest) page.
+2. **Double-click** the `.deb` file to install via Software Center *(or run `sudo apt install ./g105-manager_1.2.3_all.deb` in a terminal)*.
 3. Done! `udev` rules, permissions, and the application menu entry are configured automatically. You can enable **Autostart** directly inside the app under *Settings*.
 
 #### Option 2 – From Git Repository
@@ -99,7 +99,7 @@ Optimiert für **Zorin OS, Ubuntu, Linux Mint, Debian** und weitere Linux-Deskto
 ### Funktionen
 
 - **Tastatur-Modell-Auswahl (gespeichert in `config.json`)**: Wähle zwischen *Automatisch erkennen*, *G105 (6G)*, *G15 v2 (6G + LCD)*, *G15 v1 (18G + LCD)* und *G510 / G510s (18G + LCD)*. Bei 18-Tasten-Modellen erscheinen automatisch **G1–G18** inkl. Gruppen-Filter (`G1–G6`, `G7–G12`, `G13–G18`).
-- **Profile M1, M2, M3**: Wechsel direkt in der Oberfläche, über das System-Tray-Menü oder per echter **M1–M3-Taste** an der Tastatur (inkl. M1–M3-LED-Synchronisation).
+- **Profile M1, M2, M3**: Wechsel direkt in der Oberfläche, über das System-Tray-Menü oder per echter **M1–M3-Taste** an der Tastatur (inkl. M1–M3-LED-Synchronisation und **5-Sekunden-LED-Test** in den Einstellungen).
 - **Belegung der Tasten G1–G6 bzw. G1–G18** pro Profil:
   - **Programm starten**: distributionsübergreifende Vorwahl für Standard-Browser, E-Mail, Taschenrechner, Schreib-/Tabellenprogramm, Desktop-Ansicht, Dateimanager, Terminal, Texteditor & Einstellungen (GNOME/Zorin, KDE, XFCE, Cinnamon, MATE & Flatpak) – plus **„App wählen…“**-Dialog für alle installierten Linux-Programme und Datei-Auswahl.
   - **Text einfügen**: mehrzeiliges Textfeld mit voller Unterstützung für Umlaute (`äöüÄÖÜß`) und Sonderzeichen über *Zwischenablage + Strg+V* (bzw. *Strg+Umschalt+V* für Terminals) via `/dev/uinput` unter Wayland sowie `xdotool` unter X11/XWayland, inkl. optionaler Wiederherstellung der Zwischenablage.
@@ -119,8 +119,8 @@ Optimiert für **Zorin OS, Ubuntu, Linux Mint, Debian** und weitere Linux-Deskto
 ### Installation auf Zorin OS / Ubuntu / Linux Mint / Debian
 
 #### Option 1 – Am einfachsten: Fertiges `.deb`-Paket (kein `git`, keine Zusatz-Tools nötig!)
-1. Auf der [GitHub-Releases-Seite](https://github.com/itseogo/g105-manager/releases/latest) die Datei **`g105-manager_1.2.2_all.deb`** (~56 KB) herunterladen.
-2. **Doppelklick** auf die `.deb`-Datei im Dateimanager → **Installieren** *(oder im Terminal: `sudo apt install ./g105-manager_1.2.2_all.deb`)*.
+1. Auf der [GitHub-Releases-Seite](https://github.com/itseogo/g105-manager/releases/latest) die Datei **`g105-manager_1.2.3_all.deb`** (~57 KB) herunterladen.
+2. **Doppelklick** auf die `.deb`-Datei im Dateimanager → **Installieren** *(oder im Terminal: `sudo apt install ./g105-manager_1.2.3_all.deb`)*.
 3. Fertig! Die `udev`-Regeln, Rechte und der Startmenü-Eintrag werden vollautomatisch eingerichtet. Den **Autostart** kannst du anschließend direkt in der App unter *Einstellungen* per Häkchen aktivieren.
 
 #### Option 2 – Direkt aus dem Git-Repository

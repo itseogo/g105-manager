@@ -31,7 +31,7 @@ import struct
 import threading
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 from . import (
     EVDEV_LG_G15_PIDS,
@@ -631,6 +631,110 @@ class G105HidConnection:
             return False
         return self.send_feature_report(bytes([FEATURE_REPORT_M_LEDS, mask]))
 
+    def set_all_leds(self, on: bool) -> Tuple[bool, List[str], List[str]]:
+        """Turn all addressable keyboard LEDs (M1, M2, M3, MR + G15/G510 backlights) on/off.
+
+        Returns (any_succeeded, ok_led_names, failed_led_names).
+        """
+        if self.product_id in EVDEV_LG_G15_PIDS or self._has_g15_sysfs_leds():
+            return self._set_all_g15_sysfs_leds(on)
+
+        # Logitech G105 (046d:c248): Feature Report 0x06, mask 0xF0 = M1|M2|M3|MR
+        mask = 0xF0 if on else 0x00
+        ok = self.send_feature_report(bytes([FEATURE_REPORT_M_LEDS, mask]))
+        names = ["M1", "M2", "M3", "MR"]
+        return (ok, names, []) if ok else (False, [], names)
+
+    @staticmethod
+    def _has_g15_sysfs_leds() -> bool:
+        leds_root = Path("/sys/class/leds")
+        return any(
+            (leds_root / n / "brightness").is_file()
+            for n in ("g15::macro_preset1", "g15::m1", "g15::macro_record")
+        )
+
+    @staticmethod
+    def snapshot_g15_sysfs_leds() -> Dict[str, str]:
+        """Capture current brightness values of all G15/G510 sysfs LEDs before a test."""
+        leds_root = Path("/sys/class/leds")
+        snapshot: Dict[str, str] = {}
+        for led_name in (
+            "g15::macro_preset1",
+            "g15::macro_preset2",
+            "g15::macro_preset3",
+            "g15::macro_record",
+            "g15::m1",
+            "g15::m2",
+            "g15::m3",
+            "g15::kbd_backlight",
+            "g15::lcd_backlight",
+        ):
+            f = leds_root / led_name / "brightness"
+            if f.is_file():
+                try:
+                    snapshot[led_name] = f.read_text(encoding="utf-8").strip()
+                except OSError:
+                    pass
+        return snapshot
+
+    @staticmethod
+    def restore_g15_sysfs_leds(snapshot: Dict[str, str], active_profile: str) -> None:
+        """Restore G15/G510 LEDs after an LED test, ensuring the active profile M-LED is on."""
+        leds_root = Path("/sys/class/leds")
+        for led_name, val in snapshot.items():
+            f = leds_root / led_name / "brightness"
+            if f.is_file():
+                try:
+                    f.write_text(val, encoding="utf-8")
+                except OSError:
+                    pass
+        # Ensure active profile M1/M2/M3 LED matches current config and MR is off
+        G105HidConnection._set_g15_sysfs_led(active_profile)
+        mr_file = leds_root / "g15::macro_record" / "brightness"
+        if mr_file.is_file():
+            try:
+                mr_file.write_text("0", encoding="utf-8")
+            except OSError:
+                pass
+
+    @staticmethod
+    def _set_all_g15_sysfs_leds(on: bool) -> Tuple[bool, List[str], List[str]]:
+        """Switch M1, M2, M3, MR, LCD & Keyboard backlight LEDs on (max) or off (0)."""
+        leds_root = Path("/sys/class/leds")
+        targets = (
+            ("M1", ("g15::macro_preset1", "g15::m1")),
+            ("M2", ("g15::macro_preset2", "g15::m2")),
+            ("M3", ("g15::macro_preset3", "g15::m3")),
+            ("MR", ("g15::macro_record",)),
+            ("LCD", ("g15::lcd_backlight",)),
+            ("Tastatur", ("g15::kbd_backlight",)),
+        )
+        ok_names: List[str] = []
+        failed_names: List[str] = []
+        for label, candidates in targets:
+            for led_name in candidates:
+                led_dir = leds_root / led_name
+                b_file = led_dir / "brightness"
+                if not b_file.is_file():
+                    continue
+                try:
+                    if on:
+                        max_file = led_dir / "max_brightness"
+                        val = (
+                            max_file.read_text(encoding="utf-8").strip()
+                            if max_file.is_file()
+                            else "1"
+                        )
+                    else:
+                        val = "0"
+                    b_file.write_text(val, encoding="utf-8")
+                    ok_names.append(label)
+                except OSError as exc:
+                    logger.debug("LED test write failed for %s: %s", b_file, exc)
+                    failed_names.append(label)
+                break
+        return bool(ok_names), ok_names, failed_names
+
     @staticmethod
     def _set_g15_sysfs_led(profile: str) -> bool:
         """Set G15 M1/M2/M3 LEDs via /sys/class/leds/g15::macro_preset{1,2,3}/brightness."""
@@ -724,7 +828,29 @@ class G105BackgroundListener:
         with self._conn_lock:
             if self._conn.is_open:
                 return self._conn.set_profile_led(profile)
+            if G105HidConnection._has_g15_sysfs_leds():
+                return G105HidConnection._set_g15_sysfs_led(profile)
         return False
+
+    def start_led_test(self) -> Tuple[bool, List[str], List[str], Dict[str, str]]:
+        """Turn on all addressable keyboard LEDs and return (ok, ok_leds, failed_leds, snapshot)."""
+        with self._conn_lock:
+            snapshot = G105HidConnection.snapshot_g15_sysfs_leds()
+            if self._conn.is_open:
+                ok, ok_leds, failed_leds = self._conn.set_all_leds(True)
+                return ok, ok_leds, failed_leds, snapshot
+            if G105HidConnection._has_g15_sysfs_leds():
+                ok, ok_leds, failed_leds = G105HidConnection._set_all_g15_sysfs_leds(True)
+                return ok, ok_leds, failed_leds, snapshot
+        return False, [], [], {}
+
+    def finish_led_test(self, snapshot: Dict[str, str], active_profile: str) -> None:
+        """Restore LEDs to normal state after an LED test."""
+        with self._conn_lock:
+            if snapshot or G105HidConnection._has_g15_sysfs_leds():
+                G105HidConnection.restore_g15_sysfs_leds(snapshot, active_profile)
+            elif self._conn.is_open:
+                self._conn.set_profile_led(active_profile)
 
     def start(self) -> None:
         if self._thread is not None and self._thread.is_alive():

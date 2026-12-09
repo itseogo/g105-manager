@@ -656,6 +656,8 @@ class G105MainWindow(QMainWindow):
         self._is_quitting = False
         self._dirty = False
         self._key_bank_filter = "all"  # "all", "1-6", "7-12", "13-18"
+        self._led_test_remaining_s = 0
+        self._led_test_snapshot: Dict[str, str] = {}
 
         self.setWindowTitle(f"{__app_name__} (G105 / G15 / G510)")
         self.resize(920, 760)
@@ -714,6 +716,11 @@ class G105MainWindow(QMainWindow):
         self._autosave_timer.setSingleShot(True)
         self._autosave_timer.setInterval(600)
         self._autosave_timer.timeout.connect(self._save_config)
+
+        # 1-second tick timer for the 5-second hardware LED test
+        self._led_test_timer = QTimer(self)
+        self._led_test_timer.setInterval(1000)
+        self._led_test_timer.timeout.connect(self._on_led_test_tick)
 
         # Start HID background listener & G15 LCD controller
         self.listener.start()
@@ -963,6 +970,23 @@ class G105MainWindow(QMainWindow):
         )
         self.chk_unbind_fkeys.stateChanged.connect(self._on_settings_changed)
         hw_layout.addWidget(self.chk_unbind_fkeys)
+
+        led_test_row = QHBoxLayout()
+        led_test_row.setSpacing(10)
+        self.btn_led_test = QPushButton("LED-Test starten (5 Sek. alle LEDs an)")
+        self.btn_led_test.setToolTip(
+            "Schaltet M1, M2, M3, MR (sowie LCD- & Tastaturbeleuchtung bei G15/G510) "
+            "für 5 Sekunden gleichzeitig ein und stellt danach das aktive Profil wieder her."
+        )
+        self.btn_led_test.clicked.connect(self._start_led_test)
+        led_test_row.addWidget(self.btn_led_test)
+
+        self.lbl_led_test_status = QLabel("Prüft, ob M1, M2, M3 & MR ansprechbar sind.")
+        self.lbl_led_test_status.setObjectName("MutedHint")
+        self.lbl_led_test_status.setWordWrap(True)
+        led_test_row.addWidget(self.lbl_led_test_status, stretch=1)
+        hw_layout.addLayout(led_test_row)
+
         settings_layout.addWidget(hw_group)
 
         paste_group = QGroupBox("Text einfügen & Zwischenablage (Wayland / X11)")
@@ -1658,6 +1682,54 @@ class G105MainWindow(QMainWindow):
         self._dirty = True
         self._autosave_timer.start()
 
+    def _start_led_test(self) -> None:
+        """Light up all addressable keyboard LEDs (M1, M2, M3, MR + backlights) for 5 seconds."""
+        if self._led_test_remaining_s > 0:
+            return
+        ok, ok_leds, failed_leds, snapshot = self.listener.start_led_test()
+        if not ok:
+            detail = (
+                f"Keine Schreibrechte für: {', '.join(failed_leds)} (udev-Regel prüfen)."
+                if failed_leds
+                else "Keine G105/G15/G510-LEDs gefunden oder Tastatur nicht verbunden."
+            )
+            self.lbl_led_test_status.setText(f"Fehlgeschlagen: {detail}")
+            self.feedback_lbl.setText(f"LED-Test fehlgeschlagen: {detail}")
+            return
+
+        self._led_test_snapshot = snapshot
+        self._led_test_remaining_s = 5
+        self.btn_led_test.setEnabled(False)
+        self.btn_led_test.setText("LED-Test läuft… (5 s)")
+        warn = (
+            f" | Ohne Rechte: {', '.join(failed_leds)}"
+            if failed_leds
+            else ""
+        )
+        status_msg = f"Aktiv: {', '.join(ok_leds)}{warn}"
+        self.lbl_led_test_status.setText(status_msg)
+        self.feedback_lbl.setText(f"LED-Test gestartet (5 s) – {status_msg}")
+        self._led_test_timer.start()
+
+    def _on_led_test_tick(self) -> None:
+        self._led_test_remaining_s -= 1
+        if self._led_test_remaining_s > 0:
+            self.btn_led_test.setText(f"LED-Test läuft… ({self._led_test_remaining_s} s)")
+            return
+
+        self._led_test_timer.stop()
+        self._led_test_remaining_s = 0
+        self.listener.finish_led_test(self._led_test_snapshot, self.cfg.active_profile)
+        self._led_test_snapshot = {}
+        self.btn_led_test.setEnabled(True)
+        self.btn_led_test.setText("LED-Test starten (5 Sek. alle LEDs an)")
+        self.lbl_led_test_status.setText(
+            f"LED-Test beendet – aktives Profil ({self.cfg.active_profile}) wiederhergestellt."
+        )
+        self.feedback_lbl.setText(
+            f"LED-Test beendet – Profil-LED {self.cfg.active_profile} wieder aktiv."
+        )
+
     @staticmethod
     def _autostart_file_path() -> Path:
         return Path.home() / ".config" / "autostart" / "g105-manager.desktop"
@@ -2019,6 +2091,11 @@ class G105MainWindow(QMainWindow):
 
     def _shutdown(self) -> None:
         self._autosave_timer.stop()
+        if self._led_test_remaining_s > 0:
+            self._led_test_timer.stop()
+            self._led_test_remaining_s = 0
+            self.listener.finish_led_test(self._led_test_snapshot, self.cfg.active_profile)
+            self._led_test_snapshot = {}
         if hasattr(self, "_session_timer"):
             self._session_timer.stop()
         self.listener.stop()

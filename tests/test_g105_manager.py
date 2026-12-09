@@ -253,6 +253,21 @@ class TestG105ReportParser(unittest.TestCase):
         self.assertEqual(len(g_keys_for_model(MODEL_AUTO, PID_G510_NO_AUDIO)), 18)
         self.assertEqual(len(g_keys_for_model(MODEL_AUTO, PID_G15_V2_GKEYS)), 6)
 
+    def test_g105_all_leds_test_feature_report(self) -> None:
+        from g105_manager.hid_device import G105HidConnection
+
+        conn = G105HidConnection()
+        with mock.patch.object(
+            G105HidConnection, "_has_g15_sysfs_leds", return_value=False
+        ), mock.patch.object(
+            conn, "send_feature_report", return_value=True
+        ) as m_feat:
+            ok, ok_names, failed_names = conn.set_all_leds(True)
+            self.assertTrue(ok)
+            self.assertEqual(ok_names, ["M1", "M2", "M3", "MR"])
+            self.assertEqual(failed_names, [])
+            m_feat.assert_called_once_with(bytes([0x06, 0xF0]))
+
 
 class TestG15Lcd(unittest.TestCase):
     def test_canvas_992_byte_packet_and_invert(self) -> None:
