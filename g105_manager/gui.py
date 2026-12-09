@@ -11,6 +11,7 @@ import logging
 import shutil
 import threading
 import time
+from pathlib import Path
 from typing import Dict, Optional
 
 from PyQt5.QtCore import QObject, Qt, QTimer, pyqtSignal
@@ -789,6 +790,30 @@ class G105MainWindow(QMainWindow):
         self.feedback_lbl.setObjectName("MutedHint")
         footer_layout.addWidget(self.feedback_lbl, stretch=1)
 
+        import_btn = QPushButton("Importieren…")
+        import_btn.setToolTip(
+            "Einzelnes Profil (in das aktuelle Profil) oder ein komplettes Backup (.json) importieren"
+        )
+        import_btn.clicked.connect(self._import_config_dialog)
+        footer_layout.addWidget(import_btn)
+
+        self.export_btn = QPushButton("Exportieren ▾")
+        self.export_btn.setToolTip(
+            "Aktuelles Profil oder komplettes Backup (alle Profile & Einstellungen) als .json sichern"
+        )
+        self.export_menu = QMenu(self)
+        self.act_export_single = QAction("Aktuelles Profil (M1) exportieren…", self)
+        self.act_export_single.triggered.connect(self._export_single_profile_dialog)
+        self.export_menu.addAction(self.act_export_single)
+
+        act_export_full = QAction(
+            "Komplettes Backup (M1–M3 & Einstellungen) exportieren…", self
+        )
+        act_export_full.triggered.connect(self._export_full_backup_dialog)
+        self.export_menu.addAction(act_export_full)
+        self.export_btn.setMenu(self.export_menu)
+        footer_layout.addWidget(self.export_btn)
+
         tray_btn = QPushButton("In Hintergrund (Tray)")
         tray_btn.clicked.connect(self.hide)
         footer_layout.addWidget(tray_btn)
@@ -1136,6 +1161,8 @@ class G105MainWindow(QMainWindow):
 
         for g_key, card in self.key_cards.items():
             card.set_binding(self.cfg.get_binding(prof, g_key))
+        if hasattr(self, "act_export_single"):
+            self.act_export_single.setText(f"Aktuelles Profil ({prof}) exportieren…")
         self._apply_visible_g_keys()
 
     def _load_settings_into_ui(self) -> None:
@@ -1314,6 +1341,130 @@ class G105MainWindow(QMainWindow):
     def _save_config_explicit(self) -> None:
         self._autosave_timer.stop()
         self._save_config()
+
+    def _export_single_profile_dialog(self) -> None:
+        if self._dirty:
+            self._save_config()
+        prof = self.cfg.active_profile
+        default_name = str(
+            Path.home() / f"logitech-profil-{prof}-{time.strftime('%Y-%m-%d')}.json"
+        )
+        file_path, _ = QFileDialog.getSaveFileName(
+            self,
+            f"Profil {prof} exportieren",
+            default_name,
+            "JSON-Dateien (*.json);;Alle Dateien (*)",
+        )
+        if not file_path:
+            return
+        if not file_path.lower().endswith(".json"):
+            file_path += ".json"
+        try:
+            saved = self.cfg.export_single_profile(prof, Path(file_path))
+            self.feedback_lbl.setText(f"Profil {prof} exportiert: {saved}")
+            QMessageBox.information(
+                self,
+                "Export erfolgreich",
+                f"Profil <b>{prof}</b> wurde erfolgreich gespeichert unter:\n{saved}",
+            )
+        except OSError as exc:
+            QMessageBox.critical(
+                self, "Export fehlgeschlagen", f"Datei konnte nicht geschrieben werden:\n{exc}"
+            )
+
+    def _export_full_backup_dialog(self) -> None:
+        if self._dirty:
+            self._save_config()
+        default_name = str(
+            Path.home() / f"logitech-g-manager-backup-{time.strftime('%Y-%m-%d')}.json"
+        )
+        file_path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Komplettes Backup exportieren (alle Profile & Einstellungen)",
+            default_name,
+            "JSON-Dateien (*.json);;Alle Dateien (*)",
+        )
+        if not file_path:
+            return
+        if not file_path.lower().endswith(".json"):
+            file_path += ".json"
+        try:
+            saved = self.cfg.export_full_backup(Path(file_path))
+            self.feedback_lbl.setText(f"Komplettes Backup exportiert: {saved}")
+            QMessageBox.information(
+                self,
+                "Backup erfolgreich",
+                f"Alle Profile (M1–M3), LCD- und Systemeinstellungen wurden gespeichert unter:\n{saved}",
+            )
+        except OSError as exc:
+            QMessageBox.critical(
+                self, "Export fehlgeschlagen", f"Datei konnte nicht geschrieben werden:\n{exc}"
+            )
+
+    def _import_config_dialog(self) -> None:
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Profil oder Backup importieren",
+            str(Path.home()),
+            "JSON-Dateien (*.json);;Alle Dateien (*)",
+        )
+        if not file_path:
+            return
+        src = Path(file_path)
+        try:
+            info = self.cfg.inspect_import_file(src)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(
+                self,
+                "Import nicht möglich",
+                f"Die Datei konnte nicht gelesen werden:\n{exc}",
+            )
+            return
+
+        if info["kind"] == "single_profile":
+            src_prof = info["source_profile"] or "Export"
+            target_prof = self.cfg.active_profile
+            prompt = (
+                f"Einzelprofil (<b>{src_prof}</b>, {info['configured_keys']} belegte Tasten) erkannt.\n\n"
+                f"Soll es in das aktuell gewählte Profil <b>{target_prof}</b> geladen werden?\n"
+                f"(Die bestehenden Tasten in {target_prof} werden dabei ersetzt; andere Profile bleiben unverändert.)"
+            )
+        else:
+            prompt = (
+                f"Komplettes Backup ({info['configured_keys']} belegte Tasten in M1–M3) erkannt.\n\n"
+                "Sollen alle Profile (M1–M3), Tastatur-Modell, LCD- und Systemeinstellungen "
+                "aus diesem Backup übernommen werden?"
+            )
+
+        answer = QMessageBox.question(
+            self,
+            "Import bestätigen",
+            prompt,
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.Yes,
+        )
+        if answer != QMessageBox.Yes:
+            return
+
+        try:
+            _, summary = self.cfg.import_from_file(src, target_profile=self.cfg.active_profile)
+        except (OSError, ValueError) as exc:
+            QMessageBox.critical(
+                self, "Import fehlgeschlagen", f"Fehler beim Importieren:\n{exc}"
+            )
+            return
+
+        self._dirty = False
+        self._load_model_into_ui()
+        self._load_active_profile_into_ui()
+        self._load_settings_into_ui()
+        self._load_lcd_settings_into_ui()
+        self._refresh_icons()
+        if self.cfg.settings.get("sync_m_leds", True):
+            self.listener.sync_profile_led(self.cfg.active_profile)
+        self.lcd_controller.request_redraw()
+        self.feedback_lbl.setText(summary)
+        QMessageBox.information(self, "Import erfolgreich", summary)
 
     def select_profile(self, profile: str, from_hardware: bool = False) -> None:
         if profile not in PROFILES:

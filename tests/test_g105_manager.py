@@ -107,6 +107,62 @@ class TestConfigManager(unittest.TestCase):
             self.assertEqual(mgr.active_profile, "M1")
             self.assertIn("G6", mgr.data["profiles"]["M3"])
 
+    def test_export_and_import_single_profile_and_full_backup(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            src_mgr = ConfigManager(path=tmp_dir / "src.json")
+            src_mgr.keyboard_model = MODEL_G510
+            src_mgr.active_profile = "M1"
+            src_mgr.lcd["invert"] = True
+            src_mgr.set_binding(
+                "M1",
+                "G1",
+                {"label": "Gruß", "type": ACTION_TEXT, "text": "Hallo ÄÖÜß!"},
+            )
+            src_mgr.set_binding(
+                "M1",
+                "G18",
+                {"label": "Rechner", "type": ACTION_PROGRAM, "command": "gnome-calculator"},
+            )
+            src_mgr.set_binding(
+                "M2",
+                "G2",
+                {"label": "Browser", "type": ACTION_PROGRAM, "command": "firefox"},
+            )
+
+            # 1. Single-profile export (M1) -> import into M3 of another config
+            single_file = tmp_dir / "m1.json"
+            src_mgr.export_single_profile("M1", single_file)
+
+            dst_mgr = ConfigManager(path=tmp_dir / "dst.json")
+            dst_mgr.set_binding(
+                "M1", "G1", {"label": "Bleibt", "type": ACTION_PROGRAM, "command": "gedit"}
+            )
+            kind, msg = dst_mgr.import_from_file(single_file, target_profile="M3")
+            self.assertEqual(kind, "single_profile")
+            self.assertIn("M3", msg)
+            self.assertEqual(dst_mgr.get_binding("M3", "G1")["text"], "Hallo ÄÖÜß!")
+            self.assertEqual(dst_mgr.get_binding("M3", "G18")["command"], "gnome-calculator")
+            # M1 in destination must remain untouched
+            self.assertEqual(dst_mgr.get_binding("M1", "G1")["command"], "gedit")
+
+            # 2. Full backup export -> import into fresh config
+            backup_file = tmp_dir / "full.json"
+            src_mgr.export_full_backup(backup_file)
+            fresh_mgr = ConfigManager(path=tmp_dir / "fresh.json")
+            kind2, _ = fresh_mgr.import_from_file(backup_file)
+            self.assertEqual(kind2, "full_backup")
+            self.assertEqual(fresh_mgr.keyboard_model, MODEL_G510)
+            self.assertTrue(fresh_mgr.lcd["invert"])
+            self.assertEqual(fresh_mgr.get_binding("M2", "G2")["command"], "firefox")
+            self.assertEqual(fresh_mgr.get_binding("M1", "G18")["command"], "gnome-calculator")
+
+            # 3. Invalid JSON rejected cleanly
+            bad_file = tmp_dir / "bad.json"
+            bad_file.write_text('{"foo": "bar"}', encoding="utf-8")
+            with self.assertRaises(ValueError):
+                fresh_mgr.import_from_file(bad_file)
+
 
 class TestG105ReportParser(unittest.TestCase):
     def test_single_keys_and_rising_edge(self) -> None:

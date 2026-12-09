@@ -9,6 +9,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import time
 from pathlib import Path
 from typing import Any, Dict, Tuple
 
@@ -272,3 +273,119 @@ class ConfigManager:
             paste_mode if paste_mode in VALID_PASTE_MODES else PASTE_CLIPBOARD_CTRL_V
         )
         self.data["profiles"][profile][g_key] = normalized
+
+    def export_full_backup(self, dest_path: Path) -> Path:
+        """Export the complete configuration (all profiles M1–M3, settings, LCD, model)."""
+        target = Path(dest_path)
+        payload = copy.deepcopy(self.data)
+        payload["export_type"] = "full_backup"
+        payload["exported_at"] = time.strftime("%Y-%m-%dT%H:%M:%S")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=2, ensure_ascii=False)
+            f.write("\n")
+        return target
+
+    def export_single_profile(self, profile: str, dest_path: Path) -> Path:
+        """Export a single profile (M1, M2, or M3) with all its G1–G18 bindings."""
+        if profile not in PROFILES:
+            raise ValueError(f"Ungültiges Profil: {profile}")
+        target = Path(dest_path)
+        payload = {
+            "version": self.data.get("version", 2),
+            "export_type": "single_profile",
+            "exported_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            "keyboard_model": self.keyboard_model,
+            "profile_name": profile,
+            "bindings": copy.deepcopy(self.data["profiles"][profile]),
+        }
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=2, ensure_ascii=False)
+            f.write("\n")
+        return target
+
+    @staticmethod
+    def inspect_import_file(src_path: Path) -> Dict[str, Any]:
+        """Parse and classify an import JSON file before applying it."""
+        path = Path(src_path)
+        try:
+            with path.open("r", encoding="utf-8") as f:
+                raw = json.load(f)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"Ungültige JSON-Datei: {exc}") from exc
+
+        if not isinstance(raw, dict):
+            raise ValueError("Die ausgewählte Datei enthält kein gültiges Konfigurations-Objekt.")
+
+        if raw.get("export_type") == "single_profile" or (
+            isinstance(raw.get("bindings"), dict) and "profiles" not in raw
+        ):
+            bindings = raw.get("bindings", {})
+            if not isinstance(bindings, dict):
+                raise ValueError("Ungültiges Profil-Format (Feld 'bindings' fehlt).")
+            active_count = sum(
+                1
+                for k, v in bindings.items()
+                if k in ALL_G_KEYS
+                and isinstance(v, dict)
+                and v.get("type", ACTION_NONE) != ACTION_NONE
+            )
+            return {
+                "kind": "single_profile",
+                "source_profile": str(raw.get("profile_name", "")),
+                "configured_keys": active_count,
+                "raw": raw,
+            }
+
+        if isinstance(raw.get("profiles"), dict):
+            active_count = 0
+            for prof in PROFILES:
+                p_dict = raw["profiles"].get(prof, {})
+                if isinstance(p_dict, dict):
+                    active_count += sum(
+                        1
+                        for k, v in p_dict.items()
+                        if k in ALL_G_KEYS
+                        and isinstance(v, dict)
+                        and v.get("type", ACTION_NONE) != ACTION_NONE
+                    )
+            return {
+                "kind": "full_backup",
+                "source_profile": "",
+                "configured_keys": active_count,
+                "raw": raw,
+            }
+
+        raise ValueError(
+            "Unbekanntes Dateiformat: Es wurden weder 'profiles' noch 'bindings' gefunden."
+        )
+
+    def import_from_file(
+        self, src_path: Path, target_profile: str | None = None
+    ) -> Tuple[str, str]:
+        """Import either a single profile (into target_profile) or a full backup and save."""
+        info = self.inspect_import_file(src_path)
+        raw = info["raw"]
+
+        if info["kind"] == "single_profile":
+            dest_prof = target_profile if target_profile in PROFILES else self.active_profile
+            bindings = raw.get("bindings", {})
+            for g_key in ALL_G_KEYS:
+                raw_b = bindings.get(g_key)
+                if isinstance(raw_b, dict):
+                    self.set_binding(dest_prof, g_key, raw_b)
+                else:
+                    self.set_binding(dest_prof, g_key, default_key_binding())
+            self.save()
+            return (
+                "single_profile",
+                f"Profil nach {dest_prof} importiert ({info['configured_keys']} belegte Tasten).",
+            )
+
+        self.data = normalize_config(raw)
+        self.save()
+        return (
+            "full_backup",
+            f"Komplettes Backup importiert ({info['configured_keys']} belegte Tasten in M1–M3).",
+        )

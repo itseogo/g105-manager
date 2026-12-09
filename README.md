@@ -34,7 +34,7 @@ Ein leichtgewichtiges Linux-Desktop-Tool in Python (PyQt5) für die **Logitech G
   - **Automatischer Lautstärke-Balken**: synchron mit der System-Lautstärke (PipeWire/PulseAudio), blendet sich bei jeder Lautstärkeänderung ein und verschwindet nach 2 Sekunden (konfigurierbar) automatisch wieder.
   - **G-Tasten-Feedback-Overlay**, **Display-Invertierung**, **Live-Vorschau inkl. virtueller 5 Display-Tasten in der GUI** und **Helligkeitsregler** für LCD- & Tastaturbeleuchtung.
 - **HID-/evdev-Diagnose & Live-Monitor** (in der GUI sowie im Terminal per `--probe` / `--debug-hid`).
-- **Konfiguration**: wird unter `~/.config/g105-manager/config.json` gespeichert.
+- **Konfiguration & Umzug (Import / Export)**: wird unter `~/.config/g105-manager/config.json` gespeichert. Über die Buttons **Importieren…** und **Exportieren ▾** in der Fußleiste lassen sich sowohl **einzelne Profile (M1/M2/M3)** als auch ein **komplettes Backup** (alle Profile, Tastatur-Modell, LCD- & Systemeinstellungen) als `.json` sichern und wieder einlesen.
 
 ---
 
