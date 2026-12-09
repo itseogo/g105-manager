@@ -2,8 +2,21 @@
 
 from __future__ import annotations
 
-from PyQt5.QtCore import QRect, Qt
-from PyQt5.QtGui import QBrush, QColor, QFont, QIcon, QLinearGradient, QPainter, QPen, QPixmap
+from .qt_compat import (
+    ALIGN_CENTER,
+    COLOR_TRANSPARENT,
+    RENDER_ANTIALIASING,
+    RENDER_TEXT_ANTIALIASING,
+    QBrush,
+    QColor,
+    QFont,
+    QIcon,
+    QLinearGradient,
+    QPainter,
+    QPen,
+    QPixmap,
+    QRect,
+)
 
 PROFILE_COLORS = {
     "M1": ("#2563EB", "#1D4ED8"),  # Logitech Blue
@@ -20,11 +33,11 @@ def build_app_icon(
 ) -> QIcon:
     """Render a crisp rounded-square keyboard-profile icon for tray and taskbar."""
     pixmap = QPixmap(size, size)
-    pixmap.fill(Qt.transparent)
+    pixmap.fill(COLOR_TRANSPARENT)
 
     painter = QPainter(pixmap)
-    painter.setRenderHint(QPainter.Antialiasing, True)
-    painter.setRenderHint(QPainter.TextAntialiasing, True)
+    painter.setRenderHint(RENDER_ANTIALIASING, True)
+    painter.setRenderHint(RENDER_TEXT_ANTIALIASING, True)
 
     c_top, c_bot = PROFILE_COLORS.get(profile, PROFILE_COLORS["M1"])
     if paused:
@@ -48,7 +61,7 @@ def build_app_icon(
     font.setPixelSize(int(size * 0.42))
     painter.setFont(font)
     painter.setPen(QColor("#FFFFFF"))
-    painter.drawText(rect.adjusted(0, -int(size * 0.03), 0, 0), Qt.AlignCenter, profile)
+    painter.drawText(rect.adjusted(0, -int(size * 0.03), 0, 0), ALIGN_CENTER, profile)
 
     # Subtle bottom-right connection status dot
     dot_d = max(10, int(size * 0.26))

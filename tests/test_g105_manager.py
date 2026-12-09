@@ -456,10 +456,10 @@ class TestActions(unittest.TestCase):
 
 class TestGuiSmoke(unittest.TestCase):
     def test_mainwindow_profiles_and_saving(self) -> None:
-        from PyQt5.QtWidgets import QApplication
-
         from g105_manager.gui import G105MainWindow
+        from g105_manager.qt_compat import QT_API, QApplication
 
+        self.assertIn(QT_API, ("PyQt5", "PyQt6"))
         app = QApplication.instance() or QApplication(sys.argv)
         with tempfile.TemporaryDirectory() as tmp:
             cfg_path = Path(tmp) / "config.json"

@@ -7,7 +7,7 @@
 <a id="english"></a>
 ## English
 
-A lightweight Linux desktop tool written in Python (PyQt5) that lets you keep using your **Logitech G105** (`046d:c248`), **Logitech G15 / G15 Refresh** (`046d:c227` / `046d:c222`), and **Logitech G510 / G510s** (`046d:c22d` / `046d:c22e`) gaming keyboards with all their macro keys, profiles, and LCD display under Linux — **because the manufacturer does not provide official Linux support**.
+A lightweight Linux desktop tool written in Python (**PyQt6 / PyQt5**) that lets you keep using your **Logitech G105** (`046d:c248`), **Logitech G15 / G15 Refresh** (`046d:c227` / `046d:c222`), and **Logitech G510 / G510s** (`046d:c22d` / `046d:c22e`) gaming keyboards with all their macro keys, profiles, and LCD display under Linux — **because the manufacturer does not provide official Linux support**.
 
 Optimized for **Zorin OS, Ubuntu, Linux Mint, Debian** and other Linux desktops (**GNOME, KDE, XFCE, Cinnamon, MATE** on **Wayland & X11**).
 
@@ -43,8 +43,8 @@ Optimized for **Zorin OS, Ubuntu, Linux Mint, Debian** and other Linux desktops 
 ### Installation (Zorin OS / Ubuntu / Linux Mint / Debian)
 
 #### Option 1 – Easiest: Prebuilt `.deb` Package (no `git`, no build tools required)
-1. Download **`g105-manager_1.2.1_all.deb`** (~56 KB) from the [GitHub Releases](https://github.com/itseogo/g105-manager/releases/latest) page.
-2. **Double-click** the `.deb` file to install via Software Center *(or run `sudo apt install ./g105-manager_1.2.1_all.deb` in a terminal)*.
+1. Download **`g105-manager_1.2.2_all.deb`** (~56 KB) from the [GitHub Releases](https://github.com/itseogo/g105-manager/releases/latest) page.
+2. **Double-click** the `.deb` file to install via Software Center *(or run `sudo apt install ./g105-manager_1.2.2_all.deb` in a terminal)*.
 3. Done! `udev` rules, permissions, and the application menu entry are configured automatically. You can enable **Autostart** directly inside the app under *Settings*.
 
 #### Option 2 – From Git Repository
@@ -83,7 +83,7 @@ Anyone is free to use, modify, and share this software or parts of it, provided 
 <a id="deutsch"></a>
 ## Deutsch
 
-Ein leichtgewichtiges Linux-Desktop-Tool in Python (PyQt5), mit dem du deine **Logitech G105** (`046d:c248`), **Logitech G15 / G15 Refresh** (`046d:c227` / `046d:c222`) und **Logitech G510 / G510s** (`046d:c22d` / `046d:c22e`) inklusive Makro-Tasten, Profilen und LCD-Display weiter unter Linux nutzen kannst – **da der Hersteller keinen offiziellen Linux-Support bietet**.
+Ein leichtgewichtiges Linux-Desktop-Tool in Python (**PyQt6 / PyQt5**), mit dem du deine **Logitech G105** (`046d:c248`), **Logitech G15 / G15 Refresh** (`046d:c227` / `046d:c222`) und **Logitech G510 / G510s** (`046d:c22d` / `046d:c22e`) inklusive Makro-Tasten, Profilen und LCD-Display weiter unter Linux nutzen kannst – **da der Hersteller keinen offiziellen Linux-Support bietet**.
 
 Optimiert für **Zorin OS, Ubuntu, Linux Mint, Debian** und weitere Linux-Desktops (**GNOME, KDE, XFCE, Cinnamon, MATE** unter **Wayland & X11**).
 
@@ -119,8 +119,8 @@ Optimiert für **Zorin OS, Ubuntu, Linux Mint, Debian** und weitere Linux-Deskto
 ### Installation auf Zorin OS / Ubuntu / Linux Mint / Debian
 
 #### Option 1 – Am einfachsten: Fertiges `.deb`-Paket (kein `git`, keine Zusatz-Tools nötig!)
-1. Auf der [GitHub-Releases-Seite](https://github.com/itseogo/g105-manager/releases/latest) die Datei **`g105-manager_1.2.1_all.deb`** (~56 KB) herunterladen.
-2. **Doppelklick** auf die `.deb`-Datei im Dateimanager → **Installieren** *(oder im Terminal: `sudo apt install ./g105-manager_1.2.1_all.deb`)*.
+1. Auf der [GitHub-Releases-Seite](https://github.com/itseogo/g105-manager/releases/latest) die Datei **`g105-manager_1.2.2_all.deb`** (~56 KB) herunterladen.
+2. **Doppelklick** auf die `.deb`-Datei im Dateimanager → **Installieren** *(oder im Terminal: `sudo apt install ./g105-manager_1.2.2_all.deb`)*.
 3. Fertig! Die `udev`-Regeln, Rechte und der Startmenü-Eintrag werden vollautomatisch eingerichtet. Den **Autostart** kannst du anschließend direkt in der App unter *Einstellungen* per Häkchen aktivieren.
 
 #### Option 2 – Direkt aus dem Git-Repository

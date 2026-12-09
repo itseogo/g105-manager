@@ -126,12 +126,15 @@ def run_debug_hid() -> int:
 
 
 def run_gui(minimized: bool = False, config_path: Path | None = None) -> int:
-    """Start the PyQt5 GUI + System Tray + background HID listener."""
-    from PyQt5.QtCore import QTimer
-    from PyQt5.QtNetwork import QLocalServer, QLocalSocket
-    from PyQt5.QtWidgets import QApplication
-
+    """Start the PyQt6/PyQt5 GUI + System Tray + background HID listener."""
     from .gui import G105MainWindow
+    from .qt_compat import (
+        SOCKET_USER_ACCESS,
+        QApplication,
+        QLocalServer,
+        QLocalSocket,
+        QTimer,
+    )
 
     app = QApplication(sys.argv)
     app.setApplicationName(__app_name__)
@@ -153,7 +156,7 @@ def run_gui(minimized: bool = False, config_path: Path | None = None) -> int:
 
     QLocalServer.removeServer(socket_key)
     server = QLocalServer()
-    server.setSocketOptions(QLocalServer.UserAccessOption)
+    server.setSocketOptions(SOCKET_USER_ACCESS)
     server.listen(socket_key)
 
     cfg = ConfigManager(path=config_path)
@@ -178,7 +181,7 @@ def run_gui(minimized: bool = False, config_path: Path | None = None) -> int:
     if not minimized:
         window.show()
 
-    exit_code = app.exec_()
+    exit_code = app.exec()
     server.close()
     return exit_code
 

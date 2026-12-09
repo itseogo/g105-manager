@@ -17,23 +17,49 @@ import time
 from pathlib import Path
 from typing import Dict, Optional
 
-from PyQt5.QtCore import QObject, Qt, QTimer, pyqtSignal
-from PyQt5.QtGui import QCloseEvent, QFont, QImage, QPalette, QPixmap
-from PyQt5.QtWidgets import (
+from .qt_compat import (
+    ALIGN_BOTTOM,
+    ALIGN_CENTER,
+    ALIGN_LEFT,
+    ASPECT_IGNORE,
+    BTN_CANCEL,
+    BTN_CLOSE,
+    BTN_OK,
+    DIALOG_ACCEPTED,
+    FRAME_NO_FRAME,
+    FRAME_STYLED_PANEL,
+    IMAGE_FORMAT_RGB888,
+    MSG_NO,
+    MSG_YES,
+    ORIENT_HORIZONTAL,
+    PALETTE_WINDOW,
+    QT_API,
+    ROLE_USER,
+    SIZE_EXPANDING,
+    SIZE_MAXIMUM,
+    SLIDER_TICKS_BELOW,
+    TRANSFORM_FAST,
+    TRAY_DOUBLE_CLICK,
+    TRAY_ICON_INFO,
+    TRAY_ICON_WARNING,
+    TRAY_TRIGGER,
     QAction,
     QActionGroup,
     QApplication,
     QButtonGroup,
     QCheckBox,
+    QCloseEvent,
     QComboBox,
     QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
     QFileDialog,
+    QFont,
     QFrame,
     QGridLayout,
     QGroupBox,
     QHBoxLayout,
+    QImage,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -41,6 +67,9 @@ from PyQt5.QtWidgets import (
     QMainWindow,
     QMenu,
     QMessageBox,
+    QObject,
+    QPalette,
+    QPixmap,
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
@@ -50,8 +79,10 @@ from PyQt5.QtWidgets import (
     QStackedWidget,
     QSystemTrayIcon,
     QTabWidget,
+    QTimer,
     QVBoxLayout,
     QWidget,
+    pyqtSignal,
 )
 
 from . import (
@@ -220,7 +251,7 @@ class HidDiagnosticsDialog(QDialog):
 
         refresh_btn = QPushButton("Interfaces neu scannen")
         refresh_btn.clicked.connect(self.refresh_interfaces)
-        env_layout.addWidget(refresh_btn, alignment=Qt.AlignLeft)
+        env_layout.addWidget(refresh_btn, alignment=ALIGN_LEFT)
         layout.addWidget(env_box)
 
         # Live raw packets
@@ -236,10 +267,10 @@ class HidDiagnosticsDialog(QDialog):
 
         clear_btn = QPushButton("Protokoll leeren")
         clear_btn.clicked.connect(self.pkt_log.clear)
-        pkt_layout.addWidget(clear_btn, alignment=Qt.AlignLeft)
+        pkt_layout.addWidget(clear_btn, alignment=ALIGN_LEFT)
         layout.addWidget(pkt_box)
 
-        buttons = QDialogButtonBox(QDialogButtonBox.Close)
+        buttons = QDialogButtonBox(BTN_CLOSE)
         buttons.rejected.connect(self.close)
         layout.addWidget(buttons)
 
@@ -258,7 +289,7 @@ class HidDiagnosticsDialog(QDialog):
             tools.append("python3-hid=fehlt (sysfs-Fallback aktiv)")
 
         lines = [
-            f"Session: {session} | Werkzeuge: {', '.join(tools)}",
+            f"Session: {session} | GUI: {QT_API} | Werkzeuge: {', '.join(tools)}",
             "",
         ]
         interfaces = discover_g105_interfaces(include_companion_kbd=True)
@@ -327,7 +358,7 @@ class InstalledAppsDialog(QDialog):
         self.list_widget.itemDoubleClicked.connect(self._accept_selected)
         layout.addWidget(self.list_widget, stretch=1)
 
-        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons = QDialogButtonBox(BTN_OK | BTN_CANCEL)
         buttons.accepted.connect(self._accept_selected)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
@@ -342,7 +373,7 @@ class InstalledAppsDialog(QDialog):
             if q and q not in name.lower() and q not in cmd.lower():
                 continue
             item = QListWidgetItem(f"{name}   ({cmd})")
-            item.setData(Qt.UserRole, (name, cmd))
+            item.setData(ROLE_USER, (name, cmd))
             self.list_widget.addItem(item)
         if self.list_widget.count() > 0:
             self.list_widget.setCurrentRow(0)
@@ -351,7 +382,7 @@ class InstalledAppsDialog(QDialog):
         item = self.list_widget.currentItem()
         if item is None:
             return
-        name, cmd = item.data(Qt.UserRole)
+        name, cmd = item.data(ROLE_USER)
         self.selected_name = name
         self.selected_command = cmd
         self.accept()
@@ -368,7 +399,7 @@ class GKeyCard(QFrame):
         self.g_key = g_key
         self._loading = False
         self.setObjectName("GKeyCard")
-        self.setFrameShape(QFrame.StyledPanel)
+        self.setFrameShape(FRAME_STYLED_PANEL)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(14, 12, 14, 12)
@@ -380,7 +411,7 @@ class GKeyCard(QFrame):
 
         badge = QLabel(g_key)
         badge.setObjectName("KeyBadge")
-        badge.setAlignment(Qt.AlignCenter)
+        badge.setAlignment(ALIGN_CENTER)
         badge.setFixedSize(44, 30)
         top_row.addWidget(badge)
 
@@ -409,7 +440,7 @@ class GKeyCard(QFrame):
 
         # Stacked content area depending on action mode
         self.stack = QStackedWidget()
-        self.stack.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
+        self.stack.setSizePolicy(SIZE_EXPANDING, SIZE_MAXIMUM)
 
         # Page 0: Disabled
         empty_page = QWidget()
@@ -506,7 +537,7 @@ class GKeyCard(QFrame):
 
     def _pick_installed_app(self) -> None:
         dlg = InstalledAppsDialog(self)
-        if dlg.exec_() == QDialog.Accepted and dlg.selected_command:
+        if dlg.exec() == DIALOG_ACCEPTED and dlg.selected_command:
             self._loading = True
             try:
                 self.command_edit.setText(dlg.selected_command)
@@ -707,7 +738,7 @@ class G105MainWindow(QMainWindow):
     def _apply_theme_styles(self) -> None:
         """Apply clean, subtle styling adapting automatically to Zorin light/dark themes."""
         pal = QApplication.palette()
-        bg = pal.color(QPalette.Window)
+        bg = pal.color(PALETTE_WINDOW)
         is_dark = bg.lightness() < 128
 
         card_bg = "#252932" if is_dark else "#FFFFFF"
@@ -872,7 +903,7 @@ class G105MainWindow(QMainWindow):
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setFrameShape(FRAME_NO_FRAME)
         scroll_content = QWidget()
         scroll_layout = QVBoxLayout(scroll_content)
         scroll_layout.setContentsMargins(0, 0, 6, 0)
@@ -950,7 +981,7 @@ class G105MainWindow(QMainWindow):
         self.spin_paste_delay.setSingleStep(10)
         self.spin_paste_delay.setSuffix(" ms")
         self.spin_paste_delay.valueChanged.connect(self._on_settings_changed)
-        paste_grid.addWidget(self.spin_paste_delay, 1, 1, alignment=Qt.AlignLeft)
+        paste_grid.addWidget(self.spin_paste_delay, 1, 1, alignment=ALIGN_LEFT)
 
         session_info = QLabel(
             f"Erkannte Sitzung: <b>{'Wayland' if is_wayland_session() else 'X11'}</b> – "
@@ -1048,7 +1079,7 @@ class G105MainWindow(QMainWindow):
         """Build the G15 160x43 LCD configuration & live preview tab."""
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setFrameShape(FRAME_NO_FRAME)
 
         page = QWidget()
         layout = QVBoxLayout(page)
@@ -1077,11 +1108,11 @@ class G105MainWindow(QMainWindow):
             "border-radius: 17px; font-weight: 700; font-size: 15px;"
         )
         btn_lcd_menu.clicked.connect(lambda: self._on_hardware_lcd_key("LCD1"))
-        screen_row.addWidget(btn_lcd_menu, alignment=Qt.AlignBottom)
+        screen_row.addWidget(btn_lcd_menu, alignment=ALIGN_BOTTOM)
 
         self.lcd_preview_lbl = QLabel("Warte auf Vorschau…")
         self.lcd_preview_lbl.setFixedSize(LCD_WIDTH * 2 + 8, LCD_HEIGHT * 2 + 8)
-        self.lcd_preview_lbl.setAlignment(Qt.AlignCenter)
+        self.lcd_preview_lbl.setAlignment(ALIGN_CENTER)
         self.lcd_preview_lbl.setStyleSheet(
             "background-color: #140E06; border: 3px solid #374151; border-radius: 6px;"
         )
@@ -1236,10 +1267,10 @@ class G105MainWindow(QMainWindow):
         bl_grid.setSpacing(10)
 
         bl_grid.addWidget(QLabel("LCD-Helligkeit:"), 0, 0)
-        self.slider_lcd_bl = QSlider(Qt.Horizontal)
+        self.slider_lcd_bl = QSlider(ORIENT_HORIZONTAL)
         self.slider_lcd_bl.setRange(0, 2)
         self.slider_lcd_bl.setTickInterval(1)
-        self.slider_lcd_bl.setTickPosition(QSlider.TicksBelow)
+        self.slider_lcd_bl.setTickPosition(SLIDER_TICKS_BELOW)
         self.slider_lcd_bl.valueChanged.connect(
             lambda val: self._on_backlight_changed("lcd", val)
         )
@@ -1249,10 +1280,10 @@ class G105MainWindow(QMainWindow):
         bl_grid.addWidget(self.lbl_lcd_bl, 0, 2)
 
         bl_grid.addWidget(QLabel("Tastatur-Helligkeit:"), 1, 0)
-        self.slider_kbd_bl = QSlider(Qt.Horizontal)
+        self.slider_kbd_bl = QSlider(ORIENT_HORIZONTAL)
         self.slider_kbd_bl.setRange(0, 2)
         self.slider_kbd_bl.setTickInterval(1)
-        self.slider_kbd_bl.setTickPosition(QSlider.TicksBelow)
+        self.slider_kbd_bl.setTickPosition(SLIDER_TICKS_BELOW)
         self.slider_kbd_bl.valueChanged.connect(
             lambda val: self._on_backlight_changed("kbd", val)
         )
@@ -1593,12 +1624,12 @@ class G105MainWindow(QMainWindow):
             self.feedback_lbl.setText(note)
 
     def _on_lcd_preview_updated(self, rgb_bytes: bytes, title: str) -> None:
-        img = QImage(rgb_bytes, LCD_WIDTH, LCD_HEIGHT, LCD_WIDTH * 3, QImage.Format_RGB888)
+        img = QImage(rgb_bytes, LCD_WIDTH, LCD_HEIGHT, LCD_WIDTH * 3, IMAGE_FORMAT_RGB888)
         pix = QPixmap.fromImage(img.copy()).scaled(
             LCD_WIDTH * 2,
             LCD_HEIGHT * 2,
-            Qt.IgnoreAspectRatio,
-            Qt.FastTransformation,
+            ASPECT_IGNORE,
+            TRANSFORM_FAST,
         )
         self.lcd_preview_lbl.setPixmap(pix)
         self.lcd_page_lbl.setText(f"Aktuelle Ansicht: <b>{title}</b>")
@@ -1800,10 +1831,10 @@ class G105MainWindow(QMainWindow):
             self,
             "Import bestätigen",
             prompt,
-            QMessageBox.Yes | QMessageBox.No,
-            QMessageBox.Yes,
+            MSG_YES | MSG_NO,
+            MSG_YES,
         )
-        if answer != QMessageBox.Yes:
+        if answer != MSG_YES:
             return
 
         try:
@@ -1952,17 +1983,15 @@ class G105MainWindow(QMainWindow):
         self.act_show_hide.setText("Fenster verstecken")
         super().showEvent(event)
 
-    def _on_tray_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
-        if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick):
+    def _on_tray_activated(self, reason) -> None:
+        if reason in (TRAY_TRIGGER, TRAY_DOUBLE_CLICK):
             self._toggle_window_visibility()
 
     def _notify(self, title: str, message: str, is_error: bool = False) -> None:
         if is_screen_locked():
             return
         if QSystemTrayIcon.isSystemTrayAvailable() and QSystemTrayIcon.supportsMessages():
-            icon = (
-                QSystemTrayIcon.Warning if is_error else QSystemTrayIcon.Information
-            )
+            icon = TRAY_ICON_WARNING if is_error else TRAY_ICON_INFO
             self.tray_icon.showMessage(title, message, icon, 2500)
 
     def closeEvent(self, event: QCloseEvent) -> None:

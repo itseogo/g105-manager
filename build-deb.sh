@@ -81,7 +81,7 @@ Architecture: ${ARCH}
 Installed-Size: ${INSTALLED_SIZE}
 Maintainer: Itseogo <fifa2007won@web.de>
 Homepage: https://github.com/itseogo/g105-manager
-Depends: python3 (>= 3.10), python3-pyqt5, xclip
+Depends: python3 (>= 3.10), python3-pyqt6 | python3-pyqt5, xclip
 Recommends: xdotool, wl-clipboard, python3-hid
 Description: Logitech G105, G15 & G510 Macro, Profile and LCD Manager
  Linux desktop GUI and background listener for Logitech G105 (046d:c248),

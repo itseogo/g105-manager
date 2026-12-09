@@ -38,14 +38,20 @@ echo "  Logitech G105 Manager – Installation für Zorin OS"
 echo "============================================================"
 echo
 
-# 1. Benötigte apt-Pakete installieren
+# 1. Benötigte apt-Pakete installieren (PyQt6 oder PyQt5 – bereits installiertes bevorzugen)
 APT_PACKAGES=(
-    python3-pyqt5
     python3-hid
     xdotool
     xclip
     wl-clipboard
 )
+if ! python3 -c "import PyQt6" >/dev/null 2>&1 && ! python3 -c "import PyQt5" >/dev/null 2>&1; then
+    if apt-cache show python3-pyqt6 >/dev/null 2>&1; then
+        APT_PACKAGES=(python3-pyqt6 "${APT_PACKAGES[@]}")
+    else
+        APT_PACKAGES=(python3-pyqt5 "${APT_PACKAGES[@]}")
+    fi
+fi
 
 echo "[1/5] Installiere benötigte apt-Pakete: ${APT_PACKAGES[*]}"
 sudo apt-get update
