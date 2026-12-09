@@ -18,7 +18,50 @@ mkdir -p \
     "${BUILD_ROOT}/usr/share/applications" \
     "${BUILD_ROOT}/usr/share/icons/hicolor/scalable/apps" \
     "${BUILD_ROOT}/lib/udev/rules.d" \
+    "${BUILD_ROOT}/usr/share/doc/${PKG_NAME}" \
+    "${BUILD_ROOT}/usr/share/metainfo" \
     "${OUT_DIR}"
+
+# 0. Lizenz-Angaben (Debian DEP-5 copyright + AppStream), damit Software-Center "MIT" statt "Unbekannt" anzeigt
+{
+    echo "Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/"
+    echo "Upstream-Name: ${PKG_NAME}"
+    echo "Upstream-Contact: Itseogo <fifa2007won@web.de>"
+    echo "Source: https://github.com/itseogo/g105-manager"
+    echo
+    echo "Files: *"
+    echo "Copyright: 2026 Itseogo"
+    echo "License: MIT"
+    echo
+    echo "License: MIT"
+    sed -e 's/^$/./' -e 's/^/ /' "${SCRIPT_DIR}/LICENSE"
+} > "${BUILD_ROOT}/usr/share/doc/${PKG_NAME}/copyright"
+chmod 0644 "${BUILD_ROOT}/usr/share/doc/${PKG_NAME}/copyright"
+
+cat > "${BUILD_ROOT}/usr/share/metainfo/${PKG_NAME}.metainfo.xml" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>${PKG_NAME}</id>
+  <name>Logitech G105 / G15 / G510 Manager</name>
+  <summary>Macro keys, M1-M3 profiles and LCD display for Logitech G105, G15 and G510</summary>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="io.github.itseogo">
+    <name>Itseogo</name>
+  </developer>
+  <description>
+    <p>Use your Logitech G105, G15 and G510 gaming keyboards with all macro keys, profiles and the LCD display on Linux, since the manufacturer provides no Linux support.</p>
+  </description>
+  <launchable type="desktop-id">${PKG_NAME}.desktop</launchable>
+  <url type="homepage">https://github.com/itseogo/g105-manager</url>
+  <url type="bugtracker">https://github.com/itseogo/g105-manager/issues</url>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="${VERSION}" date="$(date +%Y-%m-%d)"/>
+  </releases>
+</component>
+EOF
+chmod 0644 "${BUILD_ROOT}/usr/share/metainfo/${PKG_NAME}.metainfo.xml"
 
 # 1. Python-Paket kopieren (ohne __pycache__)
 cp "${SCRIPT_DIR}"/g105_manager/*.py "${BUILD_ROOT}/usr/lib/${PKG_NAME}/g105_manager/"
@@ -81,6 +124,7 @@ Architecture: ${ARCH}
 Installed-Size: ${INSTALLED_SIZE}
 Maintainer: Itseogo <fifa2007won@web.de>
 Homepage: https://github.com/itseogo/g105-manager
+License: MIT
 Depends: python3 (>= 3.10), python3-pyqt6 | python3-pyqt5, xclip
 Recommends: xdotool, wl-clipboard, python3-hid
 Description: Logitech G105, G15 & G510 Macro, Profile and LCD Manager
