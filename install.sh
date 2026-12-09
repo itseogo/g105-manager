@@ -88,14 +88,19 @@ EOF
 cat > "${DESKTOP_FILE}" <<EOF
 [Desktop Entry]
 Type=Application
-Name=Logitech G105 Manager
-Comment=Makro-Tasten (G1–G6) und Profile (M1–M3) für die Logitech G105 konfigurieren
+Name=Logitech G105 / G15 Manager
+Comment=Makro-Tasten (G1–G6) und Profile (M1–M3) für Logitech G105 & G15 konfigurieren
+Keywords=Logitech;G105;G15;Makro;Tastatur;Profile;
 Exec=${APP_EXEC}
 Icon=${APP_ICON_PATH}
 Terminal=false
 Categories=Utility;Settings;HardwareSettings;
 StartupNotify=false
 EOF
+
+if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database "${DESKTOP_DIR}" >/dev/null 2>&1 || true
+fi
 
 # 4. Optionaler Autostart-Eintrag unter ~/.config/autostart/
 echo
