@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import shutil
+import sys
 import threading
 import time
 from pathlib import Path
@@ -940,6 +941,12 @@ class G105MainWindow(QMainWindow):
         self.chk_block_locked.stateChanged.connect(self._on_settings_changed)
         app_layout.addWidget(self.chk_block_locked)
 
+        self.chk_autostart = QCheckBox(
+            "Beim Anmelden automatisch im System-Tray starten (~/.config/autostart)"
+        )
+        self.chk_autostart.stateChanged.connect(self._on_autostart_toggled)
+        app_layout.addWidget(self.chk_autostart)
+
         cfg_path_lbl = QLabel(f"Konfigurationsdatei: <code>{self.cfg.path}</code>")
         cfg_path_lbl.setObjectName("MutedHint")
         app_layout.addWidget(cfg_path_lbl)
@@ -1368,6 +1375,7 @@ class G105MainWindow(QMainWindow):
             self.chk_minimize_tray,
             self.chk_notifications,
             self.chk_block_locked,
+            self.chk_autostart,
         )
         for w in widgets:
             w.blockSignals(True)
@@ -1382,6 +1390,7 @@ class G105MainWindow(QMainWindow):
             )
             self.chk_notifications.setChecked(bool(s.get("show_notifications", False)))
             self.chk_block_locked.setChecked(bool(s.get("block_on_lock_screen", True)))
+            self.chk_autostart.setChecked(self._autostart_file_path().is_file())
         finally:
             for w in widgets:
                 w.blockSignals(False)
@@ -1562,6 +1571,53 @@ class G105MainWindow(QMainWindow):
         s["block_on_lock_screen"] = self.chk_block_locked.isChecked()
         self._dirty = True
         self._autosave_timer.start()
+
+    @staticmethod
+    def _autostart_file_path() -> Path:
+        return Path.home() / ".config" / "autostart" / "g105-manager.desktop"
+
+    def _on_autostart_toggled(self) -> None:
+        desktop_path = self._autostart_file_path()
+        if self.chk_autostart.isChecked():
+            exec_bin = shutil.which("g105-manager") or str(Path(sys.argv[0]).resolve())
+            icon_name = (
+                "g105-manager"
+                if Path("/usr/share/icons/hicolor/scalable/apps/g105-manager.svg").is_file()
+                else str(
+                    Path.home()
+                    / ".local"
+                    / "share"
+                    / "icons"
+                    / "hicolor"
+                    / "scalable"
+                    / "apps"
+                    / "g105-manager.svg"
+                )
+            )
+            try:
+                desktop_path.parent.mkdir(parents=True, exist_ok=True)
+                desktop_path.write_text(
+                    "[Desktop Entry]\n"
+                    "Type=Application\n"
+                    "Name=Logitech G105 / G15 / G510 Manager\n"
+                    "Comment=Hintergrund-Listener für Logitech G105, G15 & G510\n"
+                    f"Exec={exec_bin} --minimized\n"
+                    f"Icon={icon_name}\n"
+                    "Terminal=false\n"
+                    "X-GNOME-Autostart-enabled=true\n"
+                    "X-GNOME-Autostart-Delay=2\n",
+                    encoding="utf-8",
+                )
+                self.feedback_lbl.setText(f"Autostart aktiviert: {desktop_path}")
+            except OSError as exc:
+                self.feedback_lbl.setText(f"Autostart-Fehler: {exc}")
+        else:
+            try:
+                if desktop_path.exists():
+                    desktop_path.unlink()
+                self.feedback_lbl.setText("Autostart deaktiviert.")
+            except OSError as exc:
+                self.feedback_lbl.setText(f"Autostart-Fehler: {exc}")
 
     def _save_config(self) -> None:
         try:

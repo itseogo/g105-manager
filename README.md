@@ -38,7 +38,14 @@ Ein leichtgewichtiges Linux-Desktop-Tool in Python (PyQt5) für die **Logitech G
 
 ---
 
-## Installation auf Zorin OS / Ubuntu
+## Installation auf Zorin OS / Ubuntu / Linux Mint / Debian
+
+### Option 1 – Am einfachsten: Fertiges `.deb`-Paket (kein `git`, keine Zusatz-Tools nötig!)
+1. Auf der [GitHub-Releases-Seite](https://github.com/itseogo/g105-manager/releases) die Datei **`g105-manager_1.2.0_all.deb`** (~55 KB) herunterladen.
+2. **Doppelklick** auf die `.deb`-Datei im Dateimanager → **Installieren** *(oder im Terminal: `sudo apt install ./g105-manager_1.2.0_all.deb`)*.
+3. Fertig! Die `udev`-Regeln, Rechte und der Startmenü-Eintrag werden vollautomatisch eingerichtet. Den **Autostart** kannst du anschließend direkt in der App unter *Einstellungen* per Häkchen aktivieren.
+
+### Option 2 – Direkt aus dem Git-Repository
 
 Terminal öffnen und folgende Befehle ausführen:
 
