@@ -104,6 +104,40 @@ from .sysstats import SystemStatsCollector, list_network_interfaces
 logger = logging.getLogger(__name__)
 
 
+def is_screen_locked() -> bool:
+    """Return True if the GNOME / freedesktop desktop lock screen is currently active."""
+    try:
+        from gi.repository import Gio
+
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        for dest, path, iface in (
+            ("org.gnome.ScreenSaver", "/org/gnome/ScreenSaver", "org.gnome.ScreenSaver"),
+            (
+                "org.freedesktop.ScreenSaver",
+                "/org/freedesktop/ScreenSaver",
+                "org.freedesktop.ScreenSaver",
+            ),
+        ):
+            try:
+                res = bus.call_sync(
+                    dest,
+                    path,
+                    iface,
+                    "GetActive",
+                    None,
+                    None,
+                    Gio.DBusCallFlags.NONE,
+                    250,
+                    None,
+                )
+                return bool(res.unpack()[0])
+            except Exception:
+                continue
+    except Exception:
+        pass
+    return False
+
+
 class ListenerBridge(QObject):
     """Thread-safe Qt signal bridge from background HID/LCD threads to the GUI thread."""
 
@@ -900,6 +934,12 @@ class G105MainWindow(QMainWindow):
         self.chk_notifications.stateChanged.connect(self._on_settings_changed)
         app_layout.addWidget(self.chk_notifications)
 
+        self.chk_block_locked = QCheckBox(
+            "G-Tasten bei gesperrtem Bildschirm automatisch sperren (Sicherheit)"
+        )
+        self.chk_block_locked.stateChanged.connect(self._on_settings_changed)
+        app_layout.addWidget(self.chk_block_locked)
+
         cfg_path_lbl = QLabel(f"Konfigurationsdatei: <code>{self.cfg.path}</code>")
         cfg_path_lbl.setObjectName("MutedHint")
         app_layout.addWidget(cfg_path_lbl)
@@ -1327,6 +1367,7 @@ class G105MainWindow(QMainWindow):
             self.spin_paste_delay,
             self.chk_minimize_tray,
             self.chk_notifications,
+            self.chk_block_locked,
         )
         for w in widgets:
             w.blockSignals(True)
@@ -1339,7 +1380,8 @@ class G105MainWindow(QMainWindow):
             self.chk_minimize_tray.setChecked(
                 bool(s.get("minimize_to_tray_on_close", True))
             )
-            self.chk_notifications.setChecked(bool(s.get("show_notifications", True)))
+            self.chk_notifications.setChecked(bool(s.get("show_notifications", False)))
+            self.chk_block_locked.setChecked(bool(s.get("block_on_lock_screen", True)))
         finally:
             for w in widgets:
                 w.blockSignals(False)
@@ -1517,6 +1559,7 @@ class G105MainWindow(QMainWindow):
         s["paste_delay_ms"] = self.spin_paste_delay.value()
         s["minimize_to_tray_on_close"] = self.chk_minimize_tray.isChecked()
         s["show_notifications"] = self.chk_notifications.isChecked()
+        s["block_on_lock_screen"] = self.chk_block_locked.isChecked()
         self._dirty = True
         self._autosave_timer.start()
 
@@ -1684,6 +1727,9 @@ class G105MainWindow(QMainWindow):
             self.select_profile(m_key, from_hardware=True)
 
     def _on_hardware_g_key(self, g_key: str) -> None:
+        if self.cfg.settings.get("block_on_lock_screen", True) and is_screen_locked():
+            logger.info("Ignoriere %s, da der Bildschirm gesperrt ist.", g_key)
+            return
         prof = self.cfg.active_profile
         binding = self.cfg.get_binding(prof, g_key)
         settings = dict(self.cfg.settings)
@@ -1777,6 +1823,8 @@ class G105MainWindow(QMainWindow):
             self._toggle_window_visibility()
 
     def _notify(self, title: str, message: str, is_error: bool = False) -> None:
+        if is_screen_locked():
+            return
         if QSystemTrayIcon.isSystemTrayAvailable() and QSystemTrayIcon.supportsMessages():
             icon = (
                 QSystemTrayIcon.Warning if is_error else QSystemTrayIcon.Information
@@ -1794,11 +1842,6 @@ class G105MainWindow(QMainWindow):
         ):
             event.ignore()
             self.hide()
-            if self.cfg.settings.get("show_notifications", True):
-                self._notify(
-                    __app_name__,
-                    "Läuft im Hintergrund (System-Tray) weiter. Zum Beenden Tray-Menü nutzen.",
-                )
             return
 
         self._shutdown()
