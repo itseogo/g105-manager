@@ -1,0 +1,246 @@
+"""Automated unit and GUI smoke tests for Logitech G105 Manager."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+# Ensure project root is importable
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from g105_manager import PID_G105, PID_G15_V2_GKEYS
+from g105_manager.actions import ActionExecutor, parse_command_args
+from g105_manager.config import (
+    ACTION_NONE,
+    ACTION_PROGRAM,
+    ACTION_TEXT,
+    G_KEYS,
+    PASTE_CLIPBOARD_CTRL_SHIFT_V,
+    PASTE_CLIPBOARD_CTRL_V,
+    PROFILES,
+    ConfigManager,
+)
+from g105_manager.hid_device import EV_KEY, G105ReportParser, parse_evdev_event
+
+
+class TestConfigManager(unittest.TestCase):
+    def test_defaults_and_roundtrip_unicode(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "g105-manager" / "config.json"
+            mgr = ConfigManager(path=cfg_path)
+            self.assertEqual(mgr.active_profile, "M1")
+            for prof in PROFILES:
+                for g_key in G_KEYS:
+                    self.assertEqual(mgr.get_binding(prof, g_key)["type"], ACTION_NONE)
+
+            mgr.active_profile = "M2"
+            mgr.set_binding(
+                "M2",
+                "G1",
+                {
+                    "label": "Grußformel",
+                    "type": ACTION_TEXT,
+                    "text": "Mit freundlichen Grüßen,\nÄÖÜ äöü ß €!",
+                    "paste_mode": PASTE_CLIPBOARD_CTRL_V,
+                },
+            )
+            mgr.set_binding(
+                "M2",
+                "G3",
+                {
+                    "label": "Terminal",
+                    "type": ACTION_PROGRAM,
+                    "command": "gnome-terminal --working-directory=~",
+                },
+            )
+            mgr.save()
+            self.assertTrue(cfg_path.is_file())
+
+            reloaded = ConfigManager(path=cfg_path)
+            self.assertEqual(reloaded.active_profile, "M2")
+            g1 = reloaded.get_binding("M2", "G1")
+            self.assertEqual(g1["type"], ACTION_TEXT)
+            self.assertEqual(g1["text"], "Mit freundlichen Grüßen,\nÄÖÜ äöü ß €!")
+            g3 = reloaded.get_binding("M2", "G3")
+            self.assertEqual(g3["type"], ACTION_PROGRAM)
+            self.assertEqual(g3["command"], "gnome-terminal --working-directory=~")
+
+    def test_corrupt_json_recovers_cleanly(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "config.json"
+            cfg_path.write_text("{invalid json", encoding="utf-8")
+            mgr = ConfigManager(path=cfg_path)
+            self.assertEqual(mgr.active_profile, "M1")
+            self.assertIn("G6", mgr.data["profiles"]["M3"])
+
+
+class TestG105ReportParser(unittest.TestCase):
+    def test_single_keys_and_rising_edge(self) -> None:
+        parser = G105ReportParser()
+
+        # Press G1
+        self.assertEqual(parser.feed(bytes([0x03, 0x01, 0x00])), (["G1"], []))
+        # Still held -> must not re-fire
+        self.assertEqual(parser.feed(bytes([0x03, 0x01, 0x00])), ([], []))
+        # Press G6 while G1 still held -> only G6 fires
+        self.assertEqual(parser.feed(bytes([0x03, 0x21, 0x00])), (["G6"], []))
+        # Release all
+        self.assertEqual(parser.feed(bytes([0x03, 0x00, 0x00])), ([], []))
+        # Press G1 again -> fires again
+        self.assertEqual(parser.feed(bytes([0x03, 0x01, 0x00])), (["G1"], []))
+
+    def test_m_keys_and_all_g_keys(self) -> None:
+        parser = G105ReportParser()
+        self.assertEqual(parser.feed(bytes([0x03, 0x00, 0x01])), ([], ["M1"]))
+        self.assertEqual(parser.feed(bytes([0x03, 0x00, 0x00])), ([], []))
+        self.assertEqual(parser.feed(bytes([0x03, 0x00, 0x02])), ([], ["M2"]))
+        self.assertEqual(parser.feed(bytes([0x03, 0x00, 0x00])), ([], []))
+        self.assertEqual(parser.feed(bytes([0x03, 0x00, 0x04])), ([], ["M3"]))
+        self.assertEqual(parser.feed(bytes([0x03, 0x00, 0x00])), ([], []))
+        self.assertEqual(
+            parser.feed(bytes([0x03, 0x3F, 0x08])),
+            (["G1", "G2", "G3", "G4", "G5", "G6"], ["MR"]),
+        )
+
+    def test_ignores_unrelated_reports(self) -> None:
+        parser = G105ReportParser(product_id=PID_G105)
+        self.assertEqual(parser.feed(bytes([0x01, 0x01, 0x00])), ([], []))
+        self.assertEqual(parser.feed(bytes([0x03, 0x01])), ([], []))
+        self.assertEqual(parser.feed(b""), ([], []))
+
+    def test_g15_v2_hidraw_report_0x02(self) -> None:
+        parser = G105ReportParser(product_id=PID_G15_V2_GKEYS)
+        # G1 (0x01) + M1 (0x40) in byte 1
+        self.assertEqual(parser.feed(bytes([0x02, 0x41, 0x00, 0x00, 0x00])), (["G1"], ["M1"]))
+        # Held -> no repeat
+        self.assertEqual(parser.feed(bytes([0x02, 0x41, 0x00, 0x00, 0x00])), ([], []))
+        # Release all
+        self.assertEqual(parser.feed(bytes([0x02, 0x00, 0x00, 0x00, 0x00])), ([], []))
+        # G6 (0x20) + M2 (0x80) in byte 1, M3 (0x20) in byte 2
+        self.assertEqual(
+            parser.feed(bytes([0x02, 0xA0, 0x20, 0x00, 0x00])),
+            (["G6"], ["M2", "M3"]),
+        )
+
+    def test_g15_evdev_hid_lg_g15_events(self) -> None:
+        import struct
+
+        # KEY_MACRO1 (0x290) press -> G1
+        ev_g1_down = struct.pack("llHHi", 0, 0, EV_KEY, 0x290, 1)
+        self.assertEqual(parse_evdev_event(ev_g1_down), (["G1"], []))
+        # KEY_MACRO1 release -> ignored
+        ev_g1_up = struct.pack("llHHi", 0, 0, EV_KEY, 0x290, 0)
+        self.assertEqual(parse_evdev_event(ev_g1_up), ([], []))
+        # KEY_MACRO6 (0x295) press -> G6
+        ev_g6_down = struct.pack("llHHi", 0, 0, EV_KEY, 0x295, 1)
+        self.assertEqual(parse_evdev_event(ev_g6_down), (["G6"], []))
+        # KEY_MACRO_PRESET2 (0x2b4) press -> M2
+        ev_m2_down = struct.pack("llHHi", 0, 0, EV_KEY, 0x2B4, 1)
+        self.assertEqual(parse_evdev_event(ev_m2_down), ([], ["M2"]))
+
+
+class TestActions(unittest.TestCase):
+    def test_parse_command_args(self) -> None:
+        self.assertEqual(parse_command_args("echo 'Hallo Welt'"), ["echo", "Hallo Welt"])
+        self.assertEqual(parse_command_args("   "), [])
+        home_expanded = parse_command_args("~/test.sh")
+        self.assertEqual(home_expanded, [os.path.expanduser("~/test.sh")])
+
+    def test_launch_program_success_and_missing(self) -> None:
+        executor = ActionExecutor()
+        try:
+            ok, msg = executor.launch_program("/bin/true")
+            self.assertTrue(ok, msg)
+
+            ok2, msg2 = executor.launch_program("/nonexistent/binary_xyz_12345")
+            self.assertFalse(ok2)
+            self.assertIn("nicht gefunden", msg2)
+        finally:
+            executor.close()
+
+    def test_insert_text_clipboard_flow(self) -> None:
+        clip_store = {"text": "Alter Inhalt"}
+        executor = ActionExecutor(
+            qt_set_clipboard=lambda t: clip_store.__setitem__("text", t),
+            qt_get_clipboard=lambda: clip_store["text"],
+        )
+        try:
+            with mock.patch.object(
+                executor.clipboard, "set_text", return_value=(True, "xclip")
+            ) as mock_set, mock.patch.object(
+                executor.clipboard, "get_text", return_value="Alter Inhalt"
+            ), mock.patch.object(
+                executor, "_trigger_paste_shortcut", return_value=(True, "uinput")
+            ) as mock_paste:
+                ok, msg = executor.execute(
+                    {
+                        "type": ACTION_TEXT,
+                        "text": "Zeile 1\nZeile 2 mit Umlauten: äöüß",
+                        "paste_mode": PASTE_CLIPBOARD_CTRL_SHIFT_V,
+                    },
+                    {"restore_clipboard": False, "paste_delay_ms": 0},
+                )
+                self.assertTrue(ok, msg)
+                mock_set.assert_called_once_with("Zeile 1\nZeile 2 mit Umlauten: äöüß")
+                mock_paste.assert_called_once_with(with_shift=True)
+                self.assertIn("Strg+Umschalt+V", msg)
+        finally:
+            executor.close()
+
+
+class TestGuiSmoke(unittest.TestCase):
+    def test_mainwindow_profiles_and_saving(self) -> None:
+        from PyQt5.QtWidgets import QApplication
+
+        from g105_manager.gui import G105MainWindow
+
+        app = QApplication.instance() or QApplication(sys.argv)
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "config.json"
+            cfg = ConfigManager(path=cfg_path)
+            win = G105MainWindow(cfg)
+            try:
+                # Edit G1 in M1
+                card_g1 = win.key_cards["G1"]
+                card_g1.label_edit.setText("Firefox")
+                idx_prog = card_g1.mode_combo.findData(ACTION_PROGRAM)
+                card_g1.mode_combo.setCurrentIndex(idx_prog)
+                card_g1.command_edit.setText("firefox https://zorin.com")
+
+                # Switch profile via hardware M2 signal
+                win._on_hardware_m_key("M2")
+                self.assertEqual(cfg.active_profile, "M2")
+
+                # Edit G2 in M2
+                card_g2 = win.key_cards["G2"]
+                idx_text = card_g2.mode_combo.findData(ACTION_TEXT)
+                card_g2.mode_combo.setCurrentIndex(idx_text)
+                card_g2.text_edit.setPlainText("Hallo Zorin OS!\nUmlaute: äöüß")
+
+                win._save_config_explicit()
+                saved = json.loads(cfg_path.read_text(encoding="utf-8"))
+                self.assertEqual(saved["active_profile"], "M2")
+                self.assertEqual(
+                    saved["profiles"]["M1"]["G1"]["command"],
+                    "firefox https://zorin.com",
+                )
+                self.assertEqual(
+                    saved["profiles"]["M2"]["G2"]["text"],
+                    "Hallo Zorin OS!\nUmlaute: äöüß",
+                )
+            finally:
+                win._is_quitting = True
+                win._shutdown()
+                win.close()
+                app.processEvents()
+
+
+if __name__ == "__main__":
+    unittest.main()

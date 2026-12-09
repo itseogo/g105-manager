@@ -1,0 +1,185 @@
+"""Configuration persistence for Logitech G105 Manager.
+
+Stores user profiles (M1, M2, M3) and G1–G6 actions as JSON in:
+    ~/.config/g105-manager/config.json
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import os
+from pathlib import Path
+from typing import Any, Dict
+
+PROFILES = ("M1", "M2", "M3")
+G_KEYS = ("G1", "G2", "G3", "G4", "G5", "G6")
+
+ACTION_NONE = "none"
+ACTION_PROGRAM = "program"
+ACTION_TEXT = "text"
+VALID_ACTION_TYPES = (ACTION_NONE, ACTION_PROGRAM, ACTION_TEXT)
+
+PASTE_CLIPBOARD_CTRL_V = "clipboard_ctrl_v"
+PASTE_CLIPBOARD_CTRL_SHIFT_V = "clipboard_ctrl_shift_v"
+PASTE_XDOTOOL_TYPE = "xdotool_type"
+VALID_PASTE_MODES = (
+    PASTE_CLIPBOARD_CTRL_V,
+    PASTE_CLIPBOARD_CTRL_SHIFT_V,
+    PASTE_XDOTOOL_TYPE,
+)
+
+
+def default_config_path() -> Path:
+    """Return the XDG-compliant config file path (~/.config/g105-manager/config.json)."""
+    xdg_config = os.environ.get("XDG_CONFIG_HOME")
+    base = Path(xdg_config) if xdg_config else Path.home() / ".config"
+    return base / "g105-manager" / "config.json"
+
+
+def default_key_binding() -> Dict[str, Any]:
+    """Return a clean default configuration for a single G-key."""
+    return {
+        "label": "",
+        "type": ACTION_NONE,
+        "command": "",
+        "text": "",
+        "paste_mode": PASTE_CLIPBOARD_CTRL_V,
+    }
+
+
+def default_config() -> Dict[str, Any]:
+    """Return the full default configuration dictionary."""
+    profiles: Dict[str, Dict[str, Dict[str, Any]]] = {}
+    for profile in PROFILES:
+        profiles[profile] = {g_key: default_key_binding() for g_key in G_KEYS}
+
+    return {
+        "version": 1,
+        "active_profile": "M1",
+        "settings": {
+            "hardware_m_keys_enabled": True,
+            "sync_m_leds": True,
+            "unbind_default_f_keys": True,
+            "restore_clipboard": True,
+            "paste_delay_ms": 60,
+            "minimize_to_tray_on_close": True,
+            "show_notifications": True,
+        },
+        "profiles": profiles,
+    }
+
+
+def normalize_config(raw: Any) -> Dict[str, Any]:
+    """Validate and merge a loaded config dict with defaults so missing keys never crash."""
+    cfg = default_config()
+    if not isinstance(raw, dict):
+        return cfg
+
+    active = raw.get("active_profile")
+    if active in PROFILES:
+        cfg["active_profile"] = active
+
+    raw_settings = raw.get("settings")
+    if isinstance(raw_settings, dict):
+        for key, default_val in cfg["settings"].items():
+            if key in raw_settings:
+                val = raw_settings[key]
+                if isinstance(default_val, bool):
+                    cfg["settings"][key] = bool(val)
+                elif isinstance(default_val, int):
+                    try:
+                        cfg["settings"][key] = max(0, min(2000, int(val)))
+                    except (TypeError, ValueError):
+                        pass
+
+    raw_profiles = raw.get("profiles")
+    if isinstance(raw_profiles, dict):
+        for profile in PROFILES:
+            raw_prof = raw_profiles.get(profile)
+            if not isinstance(raw_prof, dict):
+                continue
+            for g_key in G_KEYS:
+                raw_binding = raw_prof.get(g_key)
+                if not isinstance(raw_binding, dict):
+                    continue
+                binding = default_key_binding()
+                binding["label"] = str(raw_binding.get("label", ""))
+                action_type = raw_binding.get("type", ACTION_NONE)
+                binding["type"] = (
+                    action_type if action_type in VALID_ACTION_TYPES else ACTION_NONE
+                )
+                binding["command"] = str(raw_binding.get("command", ""))
+                binding["text"] = str(raw_binding.get("text", ""))
+                paste_mode = raw_binding.get("paste_mode", PASTE_CLIPBOARD_CTRL_V)
+                binding["paste_mode"] = (
+                    paste_mode
+                    if paste_mode in VALID_PASTE_MODES
+                    else PASTE_CLIPBOARD_CTRL_V
+                )
+                cfg["profiles"][profile][g_key] = binding
+
+    return cfg
+
+
+class ConfigManager:
+    """Loads, validates, mutates, and atomically saves G105 configuration."""
+
+    def __init__(self, path: Path | None = None) -> None:
+        self.path: Path = Path(path) if path is not None else default_config_path()
+        self.data: Dict[str, Any] = self.load()
+
+    def load(self) -> Dict[str, Any]:
+        """Load configuration from disk, returning defaults if missing or corrupt."""
+        if not self.path.exists():
+            return default_config()
+        try:
+            with self.path.open("r", encoding="utf-8") as f:
+                raw = json.load(f)
+            return normalize_config(raw)
+        except (OSError, json.JSONDecodeError):
+            return default_config()
+
+    def save(self) -> Path:
+        """Atomically persist configuration to disk with UTF-8 encoding."""
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = self.path.with_suffix(".json.tmp")
+        with tmp_path.open("w", encoding="utf-8") as f:
+            json.dump(self.data, f, indent=2, ensure_ascii=False)
+            f.write("\n")
+        os.replace(tmp_path, self.path)
+        return self.path
+
+    @property
+    def active_profile(self) -> str:
+        return self.data["active_profile"]
+
+    @active_profile.setter
+    def active_profile(self, profile: str) -> None:
+        if profile not in PROFILES:
+            raise ValueError(f"Ungültiges Profil: {profile}")
+        self.data["active_profile"] = profile
+
+    @property
+    def settings(self) -> Dict[str, Any]:
+        return self.data["settings"]
+
+    def get_binding(self, profile: str, g_key: str) -> Dict[str, Any]:
+        """Return a deep copy of the action binding for (profile, g_key)."""
+        return copy.deepcopy(self.data["profiles"][profile][g_key])
+
+    def set_binding(self, profile: str, g_key: str, binding: Dict[str, Any]) -> None:
+        """Update the action binding for (profile, g_key)."""
+        normalized = default_key_binding()
+        normalized["label"] = str(binding.get("label", ""))
+        action_type = binding.get("type", ACTION_NONE)
+        normalized["type"] = (
+            action_type if action_type in VALID_ACTION_TYPES else ACTION_NONE
+        )
+        normalized["command"] = str(binding.get("command", ""))
+        normalized["text"] = str(binding.get("text", ""))
+        paste_mode = binding.get("paste_mode", PASTE_CLIPBOARD_CTRL_V)
+        normalized["paste_mode"] = (
+            paste_mode if paste_mode in VALID_PASTE_MODES else PASTE_CLIPBOARD_CTRL_V
+        )
+        self.data["profiles"][profile][g_key] = normalized

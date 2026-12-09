@@ -1,0 +1,26 @@
+# udev-Regeln für Logitech G105 (046d:c248) & Logitech G15 (046d:c227 / c226 / c222)
+# Erlaubt den Zugriff auf G1–G6, M1–M3 und M-LEDs ohne dauerhafte Root-Rechte.
+# Zielpfad: /etc/udev/rules.d/99-logitech-g105.rules
+
+# --- Logitech G105 (046d:c248) ---
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="c248", MODE="0666", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="046d", ATTR{idProduct}=="c248", MODE="0666", TAG+="uaccess"
+
+# --- Logitech G15 Refresh / v2 (046d:c227 = G-Tasten & LCD, 046d:c226 = Standard-Tastatur) ---
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="c227", MODE="0666", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="046d", ATTR{idProduct}=="c227", MODE="0666", TAG+="uaccess"
+KERNEL=="event*", SUBSYSTEM=="input", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="c227", MODE="0666", TAG+="uaccess"
+
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="c226", MODE="0666", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="046d", ATTR{idProduct}=="c226", MODE="0666", TAG+="uaccess"
+
+# --- Logitech G15 Original / v1 (046d:c222 = G-Tasten & LCD) ---
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="c222", MODE="0666", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="046d", ATTR{idProduct}=="c222", MODE="0666", TAG+="uaccess"
+KERNEL=="event*", SUBSYSTEM=="input", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="c222", MODE="0666", TAG+="uaccess"
+
+# --- G15 M1–M3 Status-LEDs (Kernel-Treiber hid-lg-g15) ---
+ACTION=="add", SUBSYSTEM=="leds", KERNEL=="g15::m*", RUN+="/bin/chmod 0666 /sys/class/leds/%k/brightness"
+
+# --- Wayland (Zorin OS / GNOME): Zugriff auf /dev/uinput für Strg+V-Texteinfügung ---
+KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"

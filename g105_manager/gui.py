@@ -1,0 +1,989 @@
+"""PyQt5 Desktop GUI and System Tray application for Logitech G105 (046d:c248).
+
+Matches Zorin OS (GNOME) aesthetics using the active system palette,
+clean card layout, profile switcher (M1–M3), G1–G6 editors, live HID
+diagnostics dialog, and persistent system tray menu.
+"""
+
+from __future__ import annotations
+
+import logging
+import shutil
+import threading
+import time
+from typing import Dict, Optional
+
+from PyQt5.QtCore import QObject, Qt, QTimer, pyqtSignal
+from PyQt5.QtGui import QCloseEvent, QFont, QPalette
+from PyQt5.QtWidgets import (
+    QAction,
+    QActionGroup,
+    QApplication,
+    QButtonGroup,
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QFileDialog,
+    QFrame,
+    QGridLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMainWindow,
+    QMenu,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QScrollArea,
+    QSizePolicy,
+    QSpinBox,
+    QStackedWidget,
+    QSystemTrayIcon,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from . import (
+    PID_G105,
+    PID_G15_V2_GKEYS,
+    PID_G15_V2_KBD,
+    VENDOR_ID,
+    __app_name__,
+    __version__,
+)
+from .actions import ActionExecutor, is_wayland_session
+from .config import (
+    ACTION_NONE,
+    ACTION_PROGRAM,
+    ACTION_TEXT,
+    G_KEYS,
+    PASTE_CLIPBOARD_CTRL_SHIFT_V,
+    PASTE_CLIPBOARD_CTRL_V,
+    PASTE_XDOTOOL_TYPE,
+    PROFILES,
+    ConfigManager,
+)
+from .hid_device import (
+    G105BackgroundListener,
+    discover_g105_interfaces,
+    has_g15_keyboard_without_gkeys,
+)
+from .icon import build_app_icon
+
+logger = logging.getLogger(__name__)
+
+
+class ListenerBridge(QObject):
+    """Thread-safe Qt signal bridge from the background HID listener to the GUI thread."""
+
+    g_key_pressed = pyqtSignal(str)
+    m_key_pressed = pyqtSignal(str)
+    status_changed = pyqtSignal(bool, str)
+    raw_packet_received = pyqtSignal(bytes)
+    action_feedback = pyqtSignal(bool, str)
+
+
+class HidDiagnosticsDialog(QDialog):
+    """Live diagnostic window showing detected G105 hidraw interfaces and raw packets."""
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Logitech G105 / G15 – HID- & evdev-Diagnose")
+        self.resize(700, 490)
+
+        layout = QVBoxLayout(self)
+        layout.setSpacing(10)
+
+        info_lbl = QLabel(
+            f"Sucht nach <b>Logitech G105</b> (<code>{VENDOR_ID:04x}:{PID_G105:04x}</code>) "
+            f"und <b>Logitech G15</b> (<code>{VENDOR_ID:04x}:{PID_G15_V2_GKEYS:04x}</code>) "
+            "und zeigt eingehende Roh-Pakete von G1–G6 / M1–M3 in Echtzeit an."
+        )
+        info_lbl.setWordWrap(True)
+        layout.addWidget(info_lbl)
+
+        # Environment & tools overview
+        env_box = QGroupBox("System & erkannte Schnittstellen")
+        env_layout = QVBoxLayout(env_box)
+        self.env_text = QPlainTextEdit()
+        self.env_text.setReadOnly(True)
+        self.env_text.setMaximumHeight(165)
+        self.env_text.setFont(QFont("Monospace", 9))
+        env_layout.addWidget(self.env_text)
+
+        refresh_btn = QPushButton("Interfaces neu scannen")
+        refresh_btn.clicked.connect(self.refresh_interfaces)
+        env_layout.addWidget(refresh_btn, alignment=Qt.AlignLeft)
+        layout.addWidget(env_box)
+
+        # Live raw packets
+        pkt_box = QGroupBox("Live-HID-Pakete (drücke G1–G6 oder M1–M3 an der Tastatur)")
+        pkt_layout = QVBoxLayout(pkt_box)
+        self.pkt_log = QPlainTextEdit()
+        self.pkt_log.setReadOnly(True)
+        self.pkt_log.setFont(QFont("Monospace", 9))
+        self.pkt_log.setPlaceholderText(
+            "Warte auf HID-Pakete (z. B. 03 01 00 für G1, 03 00 01 für M1)…"
+        )
+        pkt_layout.addWidget(self.pkt_log)
+
+        clear_btn = QPushButton("Protokoll leeren")
+        clear_btn.clicked.connect(self.pkt_log.clear)
+        pkt_layout.addWidget(clear_btn, alignment=Qt.AlignLeft)
+        layout.addWidget(pkt_box)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.Close)
+        buttons.rejected.connect(self.close)
+        layout.addWidget(buttons)
+
+        self.refresh_interfaces()
+
+    def refresh_interfaces(self) -> None:
+        session = "Wayland" if is_wayland_session() else "X11"
+        tools = []
+        for tool in ("xclip", "wl-copy", "xdotool", "ydotool"):
+            tools.append(f"{tool}={'OK' if shutil.which(tool) else 'fehlt'}")
+        try:
+            import hid  # noqa: F401
+
+            tools.append("python3-hid=OK")
+        except ImportError:
+            tools.append("python3-hid=fehlt (sysfs-Fallback aktiv)")
+
+        lines = [
+            f"Session: {session} | Werkzeuge: {', '.join(tools)}",
+            "",
+        ]
+        interfaces = discover_g105_interfaces(include_companion_kbd=True)
+        if not interfaces:
+            lines.append(
+                f"Keine Logitech G105 ({VENDOR_ID:04x}:{PID_G105:04x}) oder "
+                f"G15 ({VENDOR_ID:04x}:{PID_G15_V2_GKEYS:04x}) gefunden."
+            )
+            lines.append(
+                "Tipp: Prüfe im Terminal mit `lsusb | grep -i 046d` ob die Tastatur erkannt wird."
+            )
+        else:
+            for iface in interfaces:
+                if iface.product_id == PID_G15_V2_KBD:
+                    role = "Standard-Tastatur/Medientasten (keine G-Tasten)"
+                elif iface.is_gkey_interface:
+                    role = f"G-/M-Tasten (Ziel, {iface.source})"
+                else:
+                    role = "Standard-Tastatur"
+                perm = (
+                    "Lesen/Schreiben OK"
+                    if (iface.readable and iface.writable)
+                    else ("Lesen OK" if iface.readable else "KEIN ZUGRIFF (udev-Regel nötig!)")
+                )
+                up = f"0x{iface.usage_page:04x}" if iface.usage_page is not None else "n/a"
+                lines.append(
+                    f"• {iface.dev_path} | {VENDOR_ID:04x}:{iface.product_id:04x} | "
+                    f"IF {iface.interface_number} | UP {up} | {role} | {perm}"
+                )
+            if has_g15_keyboard_without_gkeys():
+                lines.append("")
+                lines.append(
+                    "WICHTIG (Logitech G15 Refresh): 046d:c226 wurde erkannt, aber das "
+                    "separate USB-Gerät 046d:c227 (G15 Gamepanel LCD = G1–G6 & M1–M3) fehlt!"
+                )
+                lines.append(
+                    "In VirtualBox unter Geräte -> USB bitte zusätzlich 'Logitech G15 Gamepanel LCD (046d:c227)' aktivieren."
+                )
+        self.env_text.setPlainText("\n".join(lines))
+
+    def append_packet(self, packet: bytes) -> None:
+        ts = time.strftime("%H:%M:%S")
+        hex_str = " ".join(f"{b:02x}" for b in packet)
+        self.pkt_log.appendPlainText(f"[{ts}] ({len(packet):2d} B)  {hex_str}")
+
+
+class GKeyCard(QFrame):
+    """Configuration card for a single G-key (G1–G6)."""
+
+    changed = pyqtSignal(str)
+    test_requested = pyqtSignal(str)
+
+    def __init__(self, g_key: str, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.g_key = g_key
+        self._loading = False
+        self.setObjectName("GKeyCard")
+        self.setFrameShape(QFrame.StyledPanel)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(14, 12, 14, 12)
+        root.setSpacing(10)
+
+        # Top row: Badge + Label + Mode selector + Test button
+        top_row = QHBoxLayout()
+        top_row.setSpacing(10)
+
+        badge = QLabel(g_key)
+        badge.setObjectName("KeyBadge")
+        badge.setAlignment(Qt.AlignCenter)
+        badge.setFixedSize(44, 30)
+        top_row.addWidget(badge)
+
+        self.label_edit = QLineEdit()
+        self.label_edit.setPlaceholderText("Optionale Bezeichnung (z. B. Terminal, Signatur…)")
+        self.label_edit.textChanged.connect(self._on_any_change)
+        top_row.addWidget(self.label_edit, stretch=1)
+
+        self.mode_combo = QComboBox()
+        self.mode_combo.addItem("Deaktiviert", ACTION_NONE)
+        self.mode_combo.addItem("Programm starten", ACTION_PROGRAM)
+        self.mode_combo.addItem("Text einfügen", ACTION_TEXT)
+        self.mode_combo.setMinimumWidth(165)
+        self.mode_combo.currentIndexChanged.connect(self._on_mode_changed)
+        top_row.addWidget(self.mode_combo)
+
+        self.test_btn = QPushButton("Testen")
+        self.test_btn.setToolTip(
+            "Aktion testen (bei 'Text einfügen' wird 2 Sekunden gewartet, damit du in ein Zielfenster wechseln kannst)"
+        )
+        self.test_btn.setMinimumWidth(78)
+        self.test_btn.clicked.connect(lambda: self.test_requested.emit(self.g_key))
+        top_row.addWidget(self.test_btn)
+
+        root.addLayout(top_row)
+
+        # Stacked content area depending on action mode
+        self.stack = QStackedWidget()
+        self.stack.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
+
+        # Page 0: Disabled
+        empty_page = QWidget()
+        empty_layout = QHBoxLayout(empty_page)
+        empty_layout.setContentsMargins(54, 0, 0, 0)
+        hint_lbl = QLabel("Diese G-Taste ist im aktuellen Profil nicht belegt.")
+        hint_lbl.setObjectName("MutedHint")
+        empty_layout.addWidget(hint_lbl)
+        self.stack.addWidget(empty_page)
+
+        # Page 1: Program launcher
+        prog_page = QWidget()
+        prog_layout = QVBoxLayout(prog_page)
+        prog_layout.setContentsMargins(54, 2, 0, 0)
+        prog_layout.setSpacing(6)
+
+        cmd_row = QHBoxLayout()
+        cmd_row.setSpacing(8)
+        self.command_edit = QLineEdit()
+        self.command_edit.setPlaceholderText(
+            "Befehl oder Dateipfad, z. B. gnome-terminal, firefox https://zorin.com oder /pfad/skript.sh"
+        )
+        self.command_edit.textChanged.connect(self._on_any_change)
+        cmd_row.addWidget(self.command_edit, stretch=1)
+
+        browse_btn = QPushButton("Durchsuchen…")
+        browse_btn.clicked.connect(self._browse_program)
+        cmd_row.addWidget(browse_btn)
+        prog_layout.addLayout(cmd_row)
+
+        prog_hint = QLabel(
+            "Tipp: Argumente und ~ / $HOME-Variablen werden unterstützt (Start via subprocess.Popen)."
+        )
+        prog_hint.setObjectName("MutedHint")
+        prog_layout.addWidget(prog_hint)
+        self.stack.addWidget(prog_page)
+
+        # Page 2: Text insertion
+        text_page = QWidget()
+        text_layout = QVBoxLayout(text_page)
+        text_layout.setContentsMargins(54, 2, 0, 0)
+        text_layout.setSpacing(6)
+
+        self.text_edit = QPlainTextEdit()
+        self.text_edit.setPlaceholderText(
+            "Mehrzeiliger Text inkl. Umlauten (äöüÄÖÜß) und Sonderzeichen…"
+        )
+        self.text_edit.setFixedHeight(86)
+        self.text_edit.textChanged.connect(self._on_any_change)
+        text_layout.addWidget(self.text_edit)
+
+        paste_row = QHBoxLayout()
+        paste_row.setSpacing(8)
+        paste_lbl = QLabel("Einfüge-Methode:")
+        paste_row.addWidget(paste_lbl)
+
+        self.paste_mode_combo = QComboBox()
+        self.paste_mode_combo.addItem(
+            "Zwischenablage + Strg+V (empfohlen – Umlaute & Wayland)",
+            PASTE_CLIPBOARD_CTRL_V,
+        )
+        self.paste_mode_combo.addItem(
+            "Zwischenablage + Strg+Umschalt+V (Terminal)",
+            PASTE_CLIPBOARD_CTRL_SHIFT_V,
+        )
+        self.paste_mode_combo.addItem(
+            "Direkt tippen via xdotool (X11 / XWayland)",
+            PASTE_XDOTOOL_TYPE,
+        )
+        self.paste_mode_combo.currentIndexChanged.connect(self._on_any_change)
+        paste_row.addWidget(self.paste_mode_combo, stretch=1)
+        text_layout.addLayout(paste_row)
+
+        self.stack.addWidget(text_page)
+        root.addWidget(self.stack)
+
+    def _browse_program(self) -> None:
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            f"Programm oder Skript für {self.g_key} auswählen",
+            "/usr/bin",
+            "Alle Dateien (*)",
+        )
+        if file_path:
+            self.command_edit.setText(file_path)
+
+    def _on_mode_changed(self) -> None:
+        self._sync_stack_page()
+        self._on_any_change()
+
+    def _sync_stack_page(self) -> None:
+        mode = self.mode_combo.currentData()
+        if mode == ACTION_PROGRAM:
+            self.stack.setCurrentIndex(1)
+            self.test_btn.setEnabled(True)
+        elif mode == ACTION_TEXT:
+            self.stack.setCurrentIndex(2)
+            self.test_btn.setEnabled(True)
+        else:
+            self.stack.setCurrentIndex(0)
+            self.test_btn.setEnabled(False)
+
+    def _on_any_change(self) -> None:
+        if not self._loading:
+            self.changed.emit(self.g_key)
+
+    def set_binding(self, binding: Dict[str, object]) -> None:
+        self._loading = True
+        try:
+            self.label_edit.setText(str(binding.get("label", "")))
+            action_type = str(binding.get("type", ACTION_NONE))
+            idx = self.mode_combo.findData(action_type)
+            self.mode_combo.setCurrentIndex(idx if idx >= 0 else 0)
+            self.command_edit.setText(str(binding.get("command", "")))
+            self.text_edit.setPlainText(str(binding.get("text", "")))
+
+            paste_mode = str(binding.get("paste_mode", PASTE_CLIPBOARD_CTRL_V))
+            p_idx = self.paste_mode_combo.findData(paste_mode)
+            self.paste_mode_combo.setCurrentIndex(p_idx if p_idx >= 0 else 0)
+            self._sync_stack_page()
+        finally:
+            self._loading = False
+
+    def get_binding(self) -> Dict[str, str]:
+        return {
+            "label": self.label_edit.text().strip(),
+            "type": str(self.mode_combo.currentData() or ACTION_NONE),
+            "command": self.command_edit.text().strip(),
+            "text": self.text_edit.toPlainText(),
+            "paste_mode": str(
+                self.paste_mode_combo.currentData() or PASTE_CLIPBOARD_CTRL_V
+            ),
+        }
+
+
+class G105MainWindow(QMainWindow):
+    """Main window + System Tray controller for Logitech G105 Manager."""
+
+    def __init__(self, config_manager: ConfigManager) -> None:
+        super().__init__()
+        self.cfg = config_manager
+        self._connected = False
+        self._status_text = "Suche nach Logitech G105 / G15…"
+        self._diag_dialog: Optional[HidDiagnosticsDialog] = None
+        self._is_quitting = False
+        self._dirty = False
+
+        self.setWindowTitle(f"{__app_name__} (G105 046d:c248 / G15 046d:c227)")
+        self.resize(860, 740)
+        self.setMinimumSize(720, 560)
+
+        # Bridge & executor
+        self.bridge = ListenerBridge()
+        self.bridge.g_key_pressed.connect(self._on_hardware_g_key)
+        self.bridge.m_key_pressed.connect(self._on_hardware_m_key)
+        self.bridge.status_changed.connect(self._on_connection_status)
+        self.bridge.raw_packet_received.connect(self._on_raw_packet)
+        self.bridge.action_feedback.connect(self._on_action_feedback)
+
+        self.executor = ActionExecutor(
+            qt_set_clipboard=self._qt_set_clipboard,
+            qt_get_clipboard=self._qt_get_clipboard,
+        )
+
+        self.listener = G105BackgroundListener(
+            on_g_key=self.bridge.g_key_pressed.emit,
+            on_m_key=self.bridge.m_key_pressed.emit,
+            on_status_change=self.bridge.status_changed.emit,
+            on_raw_packet=self.bridge.raw_packet_received.emit,
+            get_active_profile=lambda: self.cfg.active_profile,
+            should_unbind_f_keys=lambda: bool(
+                self.cfg.settings.get("unbind_default_f_keys", True)
+            ),
+            should_sync_leds=lambda: bool(self.cfg.settings.get("sync_m_leds", True)),
+        )
+
+        self._apply_theme_styles()
+        self._build_ui()
+        self._build_tray()
+        self._load_active_profile_into_ui()
+        self._load_settings_into_ui()
+        self._refresh_icons()
+
+        # Debounced auto-save timer (saves cleanly 600ms after edits)
+        self._autosave_timer = QTimer(self)
+        self._autosave_timer.setSingleShot(True)
+        self._autosave_timer.setInterval(600)
+        self._autosave_timer.timeout.connect(self._save_config)
+
+        # Start HID background listener
+        self.listener.start()
+
+    def _qt_set_clipboard(self, text: str) -> None:
+        cb = QApplication.clipboard()
+        if cb is not None:
+            cb.setText(text)
+
+    def _qt_get_clipboard(self) -> str:
+        cb = QApplication.clipboard()
+        return cb.text() if cb is not None else ""
+
+    def _apply_theme_styles(self) -> None:
+        """Apply clean, subtle styling adapting automatically to Zorin light/dark themes."""
+        pal = QApplication.palette()
+        bg = pal.color(QPalette.Window)
+        is_dark = bg.lightness() < 128
+
+        card_bg = "#252932" if is_dark else "#FFFFFF"
+        card_border = "#374151" if is_dark else "#D8DEE9"
+        muted_color = "#9CA3AF" if is_dark else "#64748B"
+        header_bg = "#1E222A" if is_dark else "#F1F5F9"
+        accent = "#2563EB"
+        accent_hover = "#1D4ED8"
+
+        self.setStyleSheet(
+            f"""
+            QFrame#HeaderBar {{
+                background-color: {header_bg};
+                border-bottom: 1px solid {card_border};
+            }}
+            QFrame#GKeyCard {{
+                background-color: {card_bg};
+                border: 1px solid {card_border};
+                border-radius: 10px;
+            }}
+            QLabel#KeyBadge {{
+                background-color: {accent};
+                color: #FFFFFF;
+                font-weight: 700;
+                font-size: 13px;
+                border-radius: 6px;
+            }}
+            QLabel#MutedHint {{
+                color: {muted_color};
+                font-size: 11px;
+            }}
+            QPushButton#ProfileBtn {{
+                padding: 6px 18px;
+                border-radius: 7px;
+                border: 1px solid {card_border};
+                font-weight: 600;
+                min-width: 58px;
+            }}
+            QPushButton#ProfileBtn:checked {{
+                background-color: {accent};
+                color: #FFFFFF;
+                border-color: {accent_hover};
+            }}
+            QPushButton#PrimaryBtn {{
+                background-color: {accent};
+                color: #FFFFFF;
+                border: none;
+                border-radius: 6px;
+                padding: 7px 16px;
+                font-weight: 600;
+            }}
+            QPushButton#PrimaryBtn:hover {{
+                background-color: {accent_hover};
+            }}
+            """
+        )
+
+    def _build_ui(self) -> None:
+        central = QWidget()
+        self.setCentralWidget(central)
+        main_layout = QVBoxLayout(central)
+        main_layout.setContentsMargins(0, 0, 0, 0)
+        main_layout.setSpacing(0)
+
+        # Header bar
+        header = QFrame()
+        header.setObjectName("HeaderBar")
+        header_layout = QHBoxLayout(header)
+        header_layout.setContentsMargins(18, 12, 18, 12)
+        header_layout.setSpacing(14)
+
+        title_col = QVBoxLayout()
+        title_col.setSpacing(2)
+        title_lbl = QLabel(f"<b>{__app_name__}</b>")
+        title_lbl.setStyleSheet("font-size: 16px;")
+        title_col.addWidget(title_lbl)
+
+        self.status_lbl = QLabel(self._status_text)
+        self.status_lbl.setObjectName("MutedHint")
+        title_col.addWidget(self.status_lbl)
+        header_layout.addLayout(title_col, stretch=1)
+
+        # Profile selector (M1 / M2 / M3)
+        prof_label = QLabel("Profil:")
+        prof_label.setStyleSheet("font-weight: 600;")
+        header_layout.addWidget(prof_label)
+
+        self.profile_btn_group = QButtonGroup(self)
+        self.profile_btn_group.setExclusive(True)
+        self.profile_buttons: Dict[str, QPushButton] = {}
+        for prof in PROFILES:
+            btn = QPushButton(prof)
+            btn.setObjectName("ProfileBtn")
+            btn.setCheckable(True)
+            btn.clicked.connect(lambda checked, p=prof: self.select_profile(p))
+            self.profile_btn_group.addButton(btn)
+            self.profile_buttons[prof] = btn
+            header_layout.addWidget(btn)
+
+        diag_btn = QPushButton("HID-Diagnose")
+        diag_btn.setToolTip("Erkannte hidraw-Interfaces & Live-HID-Pakete anzeigen")
+        diag_btn.clicked.connect(self._open_diagnostics)
+        header_layout.addWidget(diag_btn)
+
+        main_layout.addWidget(header)
+
+        # Tabs: G-Tasten & Einstellungen
+        tabs = QTabWidget()
+        tabs.setDocumentMode(True)
+        main_layout.addWidget(tabs, stretch=1)
+
+        # Tab 1: G1–G6 bindings
+        keys_container = QWidget()
+        keys_outer = QVBoxLayout(keys_container)
+        keys_outer.setContentsMargins(16, 12, 16, 12)
+        keys_outer.setSpacing(10)
+
+        self.profile_banner = QLabel()
+        self.profile_banner.setObjectName("MutedHint")
+        keys_outer.addWidget(self.profile_banner)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll_content = QWidget()
+        scroll_layout = QVBoxLayout(scroll_content)
+        scroll_layout.setContentsMargins(0, 0, 6, 0)
+        scroll_layout.setSpacing(10)
+
+        self.key_cards: Dict[str, GKeyCard] = {}
+        for g_key in G_KEYS:
+            card = GKeyCard(g_key)
+            card.changed.connect(self._on_card_changed)
+            card.test_requested.connect(self._on_test_key)
+            self.key_cards[g_key] = card
+            scroll_layout.addWidget(card)
+
+        scroll_layout.addStretch(1)
+        scroll.setWidget(scroll_content)
+        keys_outer.addWidget(scroll, stretch=1)
+        tabs.addTab(keys_container, "G-Tasten (G1–G6)")
+
+        # Tab 2: Settings
+        settings_page = QWidget()
+        settings_layout = QVBoxLayout(settings_page)
+        settings_layout.setContentsMargins(20, 18, 20, 18)
+        settings_layout.setSpacing(14)
+
+        hw_group = QGroupBox("Tastatur & Hardware (Logitech G105 / G15)")
+        hw_layout = QVBoxLayout(hw_group)
+        hw_layout.setSpacing(8)
+
+        self.chk_hw_m_keys = QCheckBox(
+            "Profilwechsel per echter M1–M3-Taste an der Tastatur aktivieren"
+        )
+        self.chk_hw_m_keys.stateChanged.connect(self._on_settings_changed)
+        hw_layout.addWidget(self.chk_hw_m_keys)
+
+        self.chk_sync_leds = QCheckBox(
+            "M1–M3-LEDs an der Tastatur beim Profilwechsel synchronisieren"
+        )
+        self.chk_sync_leds.stateChanged.connect(self._on_settings_changed)
+        hw_layout.addWidget(self.chk_sync_leds)
+
+        self.chk_unbind_fkeys = QCheckBox(
+            "Standard-F1–F6-Belegung der G-Tasten beim Verbinden deaktivieren (empfohlen)"
+        )
+        self.chk_unbind_fkeys.stateChanged.connect(self._on_settings_changed)
+        hw_layout.addWidget(self.chk_unbind_fkeys)
+        settings_layout.addWidget(hw_group)
+
+        paste_group = QGroupBox("Text einfügen & Zwischenablage (Wayland / X11)")
+        paste_grid = QGridLayout(paste_group)
+        paste_grid.setSpacing(10)
+
+        self.chk_restore_clip = QCheckBox(
+            "Vorherigen Inhalt der Zwischenablage nach dem Einfügen wiederherstellen"
+        )
+        self.chk_restore_clip.stateChanged.connect(self._on_settings_changed)
+        paste_grid.addWidget(self.chk_restore_clip, 0, 0, 1, 2)
+
+        paste_grid.addWidget(QLabel("Verzögerung vor Strg+V (ms):"), 1, 0)
+        self.spin_paste_delay = QSpinBox()
+        self.spin_paste_delay.setRange(0, 500)
+        self.spin_paste_delay.setSingleStep(10)
+        self.spin_paste_delay.setSuffix(" ms")
+        self.spin_paste_delay.valueChanged.connect(self._on_settings_changed)
+        paste_grid.addWidget(self.spin_paste_delay, 1, 1, alignment=Qt.AlignLeft)
+
+        session_info = QLabel(
+            f"Erkannte Sitzung: <b>{'Wayland' if is_wayland_session() else 'X11'}</b> – "
+            "Unter Zorin OS (Wayland) nutzt das Tool automatisch die Zwischenablage + "
+            "virtuelle Kernel-Tastatur (/dev/uinput) für Strg+V, sodass Umlaute und "
+            "Sonderzeichen in allen Wayland- und XWayland-Programmen zuverlässig ankommen."
+        )
+        session_info.setWordWrap(True)
+        session_info.setObjectName("MutedHint")
+        paste_grid.addWidget(session_info, 2, 0, 1, 2)
+        settings_layout.addWidget(paste_group)
+
+        app_group = QGroupBox("Hintergrundbetrieb & System-Tray (Zorin OS)")
+        app_layout = QVBoxLayout(app_group)
+        app_layout.setSpacing(8)
+
+        self.chk_minimize_tray = QCheckBox(
+            "Beim Schließen des Fensters im System-Tray weiterlaufen"
+        )
+        self.chk_minimize_tray.stateChanged.connect(self._on_settings_changed)
+        app_layout.addWidget(self.chk_minimize_tray)
+
+        self.chk_notifications = QCheckBox(
+            "Desktop-Benachrichtigungen bei Profilwechsel und Fehlern anzeigen"
+        )
+        self.chk_notifications.stateChanged.connect(self._on_settings_changed)
+        app_layout.addWidget(self.chk_notifications)
+
+        cfg_path_lbl = QLabel(f"Konfigurationsdatei: <code>{self.cfg.path}</code>")
+        cfg_path_lbl.setObjectName("MutedHint")
+        app_layout.addWidget(cfg_path_lbl)
+        settings_layout.addWidget(app_group)
+
+        settings_layout.addStretch(1)
+        tabs.addTab(settings_page, "Einstellungen")
+
+        # Footer bar
+        footer = QFrame()
+        footer_layout = QHBoxLayout(footer)
+        footer_layout.setContentsMargins(18, 10, 18, 10)
+        footer_layout.setSpacing(10)
+
+        self.feedback_lbl = QLabel(f"Konfiguration: {self.cfg.path}")
+        self.feedback_lbl.setObjectName("MutedHint")
+        footer_layout.addWidget(self.feedback_lbl, stretch=1)
+
+        tray_btn = QPushButton("In Hintergrund (Tray)")
+        tray_btn.clicked.connect(self.hide)
+        footer_layout.addWidget(tray_btn)
+
+        save_btn = QPushButton("Speichern")
+        save_btn.setObjectName("PrimaryBtn")
+        save_btn.clicked.connect(self._save_config_explicit)
+        footer_layout.addWidget(save_btn)
+
+        main_layout.addWidget(footer)
+
+    def _build_tray(self) -> None:
+        self.tray_icon = QSystemTrayIcon(self)
+        self.tray_menu = QMenu()
+
+        self.act_show_hide = QAction("Fenster öffnen", self)
+        self.act_show_hide.triggered.connect(self._toggle_window_visibility)
+        self.tray_menu.addAction(self.act_show_hide)
+
+        self.tray_menu.addSeparator()
+
+        self.act_status = QAction(self._status_text, self)
+        self.act_status.setEnabled(False)
+        self.tray_menu.addAction(self.act_status)
+
+        self.tray_menu.addSeparator()
+
+        # Profile switching submenu / radio actions
+        self.tray_profile_group = QActionGroup(self)
+        self.tray_profile_group.setExclusive(True)
+        self.tray_profile_actions: Dict[str, QAction] = {}
+        for prof in PROFILES:
+            act = QAction(f"Profil {prof}", self)
+            act.setCheckable(True)
+            act.triggered.connect(lambda checked, p=prof: self.select_profile(p))
+            self.tray_profile_group.addAction(act)
+            self.tray_profile_actions[prof] = act
+            self.tray_menu.addAction(act)
+
+        self.tray_menu.addSeparator()
+
+        self.act_pause = QAction("Listener pausieren", self)
+        self.act_pause.setCheckable(True)
+        self.act_pause.toggled.connect(self._on_toggle_pause)
+        self.tray_menu.addAction(self.act_pause)
+
+        act_diag = QAction("HID-Diagnose…", self)
+        act_diag.triggered.connect(self._open_diagnostics)
+        self.tray_menu.addAction(act_diag)
+
+        self.tray_menu.addSeparator()
+
+        act_quit = QAction("Beenden", self)
+        act_quit.triggered.connect(self.quit_application)
+        self.tray_menu.addAction(act_quit)
+
+        self.tray_icon.setContextMenu(self.tray_menu)
+        self.tray_icon.activated.connect(self._on_tray_activated)
+        self._refresh_icons()
+        if QSystemTrayIcon.isSystemTrayAvailable():
+            self.tray_icon.show()
+
+    def _refresh_icons(self) -> None:
+        prof = self.cfg.active_profile
+        paused = self.listener.is_paused
+        icon = build_app_icon(profile=prof, connected=self._connected, paused=paused)
+        self.setWindowIcon(icon)
+        self.tray_icon.setIcon(icon)
+        state = "Pausiert" if paused else ("Verbunden" if self._connected else "Getrennt")
+        self.tray_icon.setToolTip(f"{__app_name__} v{__version__} – Profil {prof} ({state})")
+
+    def _load_active_profile_into_ui(self) -> None:
+        prof = self.cfg.active_profile
+        for p, btn in self.profile_buttons.items():
+            btn.setChecked(p == prof)
+        for p, act in self.tray_profile_actions.items():
+            act.setChecked(p == prof)
+
+        self.profile_banner.setText(
+            f"Aktives Profil: <b>{prof}</b> – Belegung für die Makro-Tasten G1 bis G6:"
+        )
+        for g_key, card in self.key_cards.items():
+            card.set_binding(self.cfg.get_binding(prof, g_key))
+
+    def _load_settings_into_ui(self) -> None:
+        s = self.cfg.settings
+        widgets = (
+            self.chk_hw_m_keys,
+            self.chk_sync_leds,
+            self.chk_unbind_fkeys,
+            self.chk_restore_clip,
+            self.spin_paste_delay,
+            self.chk_minimize_tray,
+            self.chk_notifications,
+        )
+        for w in widgets:
+            w.blockSignals(True)
+        try:
+            self.chk_hw_m_keys.setChecked(bool(s.get("hardware_m_keys_enabled", True)))
+            self.chk_sync_leds.setChecked(bool(s.get("sync_m_leds", True)))
+            self.chk_unbind_fkeys.setChecked(bool(s.get("unbind_default_f_keys", True)))
+            self.chk_restore_clip.setChecked(bool(s.get("restore_clipboard", True)))
+            self.spin_paste_delay.setValue(int(s.get("paste_delay_ms", 60)))
+            self.chk_minimize_tray.setChecked(
+                bool(s.get("minimize_to_tray_on_close", True))
+            )
+            self.chk_notifications.setChecked(bool(s.get("show_notifications", True)))
+        finally:
+            for w in widgets:
+                w.blockSignals(False)
+
+    def _on_card_changed(self, g_key: str) -> None:
+        prof = self.cfg.active_profile
+        self.cfg.set_binding(prof, g_key, self.key_cards[g_key].get_binding())
+        self._dirty = True
+        self.feedback_lbl.setText("Änderungen werden gespeichert…")
+        self._autosave_timer.start()
+
+    def _on_settings_changed(self) -> None:
+        s = self.cfg.settings
+        s["hardware_m_keys_enabled"] = self.chk_hw_m_keys.isChecked()
+        s["sync_m_leds"] = self.chk_sync_leds.isChecked()
+        s["unbind_default_f_keys"] = self.chk_unbind_fkeys.isChecked()
+        s["restore_clipboard"] = self.chk_restore_clip.isChecked()
+        s["paste_delay_ms"] = self.spin_paste_delay.value()
+        s["minimize_to_tray_on_close"] = self.chk_minimize_tray.isChecked()
+        s["show_notifications"] = self.chk_notifications.isChecked()
+        self._dirty = True
+        self._autosave_timer.start()
+
+    def _save_config(self) -> None:
+        try:
+            saved_path = self.cfg.save()
+            self._dirty = False
+            self.feedback_lbl.setText(f"Gespeichert: {saved_path}")
+        except OSError as exc:
+            self.feedback_lbl.setText(f"Fehler beim Speichern: {exc}")
+
+    def _save_config_explicit(self) -> None:
+        self._autosave_timer.stop()
+        self._save_config()
+
+    def select_profile(self, profile: str, from_hardware: bool = False) -> None:
+        if profile not in PROFILES:
+            return
+        if self._dirty:
+            self._save_config()
+
+        changed = self.cfg.active_profile != profile
+        self.cfg.active_profile = profile
+        self._load_active_profile_into_ui()
+        self._refresh_icons()
+
+        if self.cfg.settings.get("sync_m_leds", True):
+            self.listener.sync_profile_led(profile)
+
+        if changed:
+            self._save_config()
+            if from_hardware and self.cfg.settings.get("show_notifications", True):
+                self._notify("Profil gewechselt", f"Aktives Profil: {profile}")
+
+    def _on_hardware_m_key(self, m_key: str) -> None:
+        if not self.cfg.settings.get("hardware_m_keys_enabled", True):
+            return
+        if m_key in PROFILES:
+            self.select_profile(m_key, from_hardware=True)
+
+    def _on_hardware_g_key(self, g_key: str) -> None:
+        prof = self.cfg.active_profile
+        binding = self.cfg.get_binding(prof, g_key)
+        settings = dict(self.cfg.settings)
+        self._run_binding_async(f"{prof}/{g_key}", binding, settings, delay_s=0.0)
+
+    def _on_test_key(self, g_key: str) -> None:
+        prof = self.cfg.active_profile
+        binding = self.key_cards[g_key].get_binding()
+        settings = dict(self.cfg.settings)
+        delay_s = 2.0 if binding.get("type") == ACTION_TEXT else 0.0
+        if delay_s > 0:
+            self.feedback_lbl.setText(
+                f"Test {prof}/{g_key}: Wechsle jetzt in ein Textfeld – Einfügen in 2 Sekunden…"
+            )
+        self._run_binding_async(f"Test {prof}/{g_key}", binding, settings, delay_s=delay_s)
+
+    def _run_binding_async(
+        self,
+        label: str,
+        binding: Dict[str, object],
+        settings: Dict[str, object],
+        delay_s: float = 0.0,
+    ) -> None:
+        def worker() -> None:
+            if delay_s > 0:
+                time.sleep(delay_s)
+            ok, msg = self.executor.execute(binding, settings)
+            self.bridge.action_feedback.emit(ok, f"[{label}] {msg}")
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_action_feedback(self, ok: bool, message: str) -> None:
+        self.feedback_lbl.setText(message)
+        if not ok and self.cfg.settings.get("show_notifications", True):
+            self._notify("Aktion fehlgeschlagen", message, is_error=True)
+
+    def _on_connection_status(self, connected: bool, message: str) -> None:
+        self._connected = connected
+        self._status_text = message
+        color = "#16A34A" if connected else "#D97706"
+        self.status_lbl.setText(f"<span style='color:{color}; font-weight:600;'>●</span> {message}")
+        self.act_status.setText(message)
+        self._refresh_icons()
+
+    def _on_raw_packet(self, packet: bytes) -> None:
+        if self._diag_dialog is not None and self._diag_dialog.isVisible():
+            self._diag_dialog.append_packet(packet)
+
+    def _on_toggle_pause(self, paused: bool) -> None:
+        self.listener.set_paused(paused)
+        self._refresh_icons()
+        state = "pausiert" if paused else "aktiv"
+        self.feedback_lbl.setText(f"G-Tasten-Listener ist jetzt {state}.")
+
+    def _open_diagnostics(self) -> None:
+        if self._diag_dialog is None:
+            self._diag_dialog = HidDiagnosticsDialog(self)
+        self._diag_dialog.refresh_interfaces()
+        self._diag_dialog.show()
+        self._diag_dialog.raise_()
+        self._diag_dialog.activateWindow()
+
+    def _toggle_window_visibility(self) -> None:
+        if self.isVisible() and not self.isMinimized():
+            self.hide()
+        else:
+            self.show_and_raise()
+
+    def show_and_raise(self) -> None:
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+        self.act_show_hide.setText("Fenster verstecken")
+
+    def hideEvent(self, event) -> None:  # type: ignore[override]
+        self.act_show_hide.setText("Fenster öffnen")
+        super().hideEvent(event)
+
+    def showEvent(self, event) -> None:  # type: ignore[override]
+        self.act_show_hide.setText("Fenster verstecken")
+        super().showEvent(event)
+
+    def _on_tray_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
+        if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick):
+            self._toggle_window_visibility()
+
+    def _notify(self, title: str, message: str, is_error: bool = False) -> None:
+        if QSystemTrayIcon.isSystemTrayAvailable() and QSystemTrayIcon.supportsMessages():
+            icon = (
+                QSystemTrayIcon.Warning if is_error else QSystemTrayIcon.Information
+            )
+            self.tray_icon.showMessage(title, message, icon, 2500)
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        if self._dirty:
+            self._save_config()
+
+        if (
+            not self._is_quitting
+            and self.cfg.settings.get("minimize_to_tray_on_close", True)
+            and QSystemTrayIcon.isSystemTrayAvailable()
+        ):
+            event.ignore()
+            self.hide()
+            if self.cfg.settings.get("show_notifications", True):
+                self._notify(
+                    __app_name__,
+                    "Läuft im Hintergrund (System-Tray) weiter. Zum Beenden Tray-Menü nutzen.",
+                )
+            return
+
+        self._shutdown()
+        event.accept()
+
+    def quit_application(self) -> None:
+        self._is_quitting = True
+        if self._dirty:
+            self._save_config()
+        self._shutdown()
+        QApplication.quit()
+
+    def _shutdown(self) -> None:
+        self._autosave_timer.stop()
+        self.listener.stop()
+        self.executor.close()
+        self.tray_icon.hide()
