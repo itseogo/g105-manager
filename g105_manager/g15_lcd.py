@@ -35,6 +35,7 @@ from . import (
     VENDOR_ID,
 )
 from .config import ACTION_NONE, ACTION_PROGRAM, ACTION_TEXT, ALL_G_KEYS, g_keys_for_model
+from .media import MediaController, MediaState
 from .sysstats import SystemStats, SystemStatsCollector, VolumeMonitor, read_system_volume
 
 logger = logging.getLogger(__name__)
@@ -48,11 +49,13 @@ LCD_PAGE_SYSTEM = "system"
 LCD_PAGE_PROFILE = "profile"
 LCD_PAGE_CLOCK = "clock"
 LCD_PAGE_STOPWATCH = "stopwatch"
+LCD_PAGE_MEDIA = "media"
 ALL_LCD_PAGES = (
     LCD_PAGE_SYSTEM,
     LCD_PAGE_PROFILE,
     LCD_PAGE_CLOCK,
     LCD_PAGE_STOPWATCH,
+    LCD_PAGE_MEDIA,
 )
 
 LCD_PAGE_TITLES = {
@@ -60,6 +63,7 @@ LCD_PAGE_TITLES = {
     LCD_PAGE_PROFILE: "Profil & G-Tasten",
     LCD_PAGE_CLOCK: "Große Uhr & Datum",
     LCD_PAGE_STOPWATCH: "Stoppuhr & Timer",
+    LCD_PAGE_MEDIA: "Spotify / Media",
 }
 
 WEEKDAYS_DE = ("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")
@@ -529,6 +533,7 @@ class G15LcdController:
         self._on_backlight_changed = on_backlight_changed
         self._device = G15LcdDevice()
         self._stats_collector = SystemStatsCollector()
+        self._media_controller = MediaController()
         self._volume_monitor = VolumeMonitor(self._on_system_volume_changed)
 
         self._lock = threading.Lock()
@@ -539,6 +544,9 @@ class G15LcdController:
         self._current_page: str = LCD_PAGE_SYSTEM
         self._last_stats = SystemStats()
         self._last_stats_ts: float = 0.0
+        self._last_media = MediaState()
+        self._last_media_ts: float = 0.0
+        self._media_scroll_tick: int = 0
 
         # Page-specific interactive state (controlled via the 4 buttons under the LCD)
         self._clock_show_seconds: bool = True
@@ -712,6 +720,10 @@ class G15LcdController:
             b4 = "TIMER" if sw_mode == "stopwatch" else "STOPP"
             return (b1, b2, b3, b4)
 
+        if page == LCD_PAGE_MEDIA:
+            is_playing = self._last_media.available and self._last_media.status == "Playing"
+            return ("PAUSE" if is_playing else "PLAY", "STOP", "<<", ">>")
+
         if page == LCD_PAGE_PROFILE:
             if len(model_keys) > 6:
                 bank_lbl = ("G7-12", "G13-18", "G1-6")[bank_idx % 3]
@@ -736,6 +748,22 @@ class G15LcdController:
 
         with self._lock:
             page = self._current_page
+
+        # --- Page: Spotify / Media ---
+        if page == LCD_PAGE_MEDIA:
+            msg = None
+            if btn_name == "LCD2":  # Taste 1: Play / Pause
+                _, msg = self._media_controller.play_pause()
+            elif btn_name == "LCD3":  # Taste 2: Stop
+                _, msg = self._media_controller.stop()
+            elif btn_name == "LCD4":  # Taste 3: Vorheriger Track
+                _, msg = self._media_controller.previous_track()
+            elif btn_name == "LCD5":  # Taste 4: Nächster Track
+                _, msg = self._media_controller.next_track()
+            if msg is not None:
+                self._last_media_ts = 0.0  # force immediate refresh
+                self.request_redraw()
+                return msg
 
         # --- Page: Stoppuhr & Timer ---
         if page == LCD_PAGE_STOPWATCH:
@@ -929,6 +957,14 @@ class G15LcdController:
         if page == LCD_PAGE_STOPWATCH:
             self._draw_stopwatch_page(canvas, now)
             return canvas, LCD_PAGE_TITLES[LCD_PAGE_STOPWATCH]
+
+        if page == LCD_PAGE_MEDIA:
+            if now - self._last_media_ts >= 0.8:
+                self._last_media = self._media_controller.poll()
+                self._last_media_ts = now
+                self._media_scroll_tick += 1
+            self._draw_media_page(canvas, self._last_media)
+            return canvas, LCD_PAGE_TITLES[LCD_PAGE_MEDIA]
 
         self._draw_clock_page(canvas, cfg)
         return canvas, LCD_PAGE_TITLES[LCD_PAGE_CLOCK]
@@ -1160,6 +1196,63 @@ class G15LcdController:
             )
         else:
             c.draw_text(LCD_WIDTH // 2, 14, time_str, scale=2, align="center")
+
+        c.draw_softkey_bar(self.current_softkey_labels())
+
+    @staticmethod
+    def _marquee_slice(text: str, max_chars: int, tick: int) -> str:
+        if len(text) <= max_chars:
+            return text
+        padded = text + "   ·   "
+        offset = tick % len(padded)
+        doubled = padded + padded
+        return doubled[offset : offset + max_chars]
+
+    def _draw_media_page(self, c: LcdCanvas, state: MediaState) -> None:
+        """Render Spotify / MPRIS2 media view with prev / current / next track & 4 softkeys."""
+        c.fill_rect(0, 0, LCD_WIDTH, 9, True)
+        if not state.available:
+            c.draw_text(3, 1, "SPOTIFY / MEDIA", scale=1, on=False)
+            c.draw_text(
+                LCD_WIDTH - 3, 1, time.strftime("%H:%M"), scale=1, on=False, align="right"
+            )
+            c.draw_text(LCD_WIDTH // 2, 13, "Kein Player aktiv", scale=1, align="center")
+            c.draw_text(LCD_WIDTH // 2, 23, "Spotify starten...", scale=1, align="center")
+            c.draw_softkey_bar(self.current_softkey_labels())
+            return
+
+        status_sym = ">" if state.status == "Playing" else ("||" if state.status == "Paused" else "[]")
+        c.draw_text(2, 1, f"{state.player_name} {status_sym}", scale=1, on=False, max_width=90)
+        if state.length_s > 0:
+            time_right = f"{self._format_mmss(state.position_s)}/{self._format_mmss(state.length_s)}"
+        else:
+            time_right = time.strftime("%H:%M")
+        c.draw_text(LCD_WIDTH - 2, 1, time_right, scale=1, on=False, align="right")
+
+        # Row 1 (y = 10): Previous track (or artist if no previous track yet)
+        if state.prev_title:
+            c.draw_text(2, 10, f"< {state.prev_title}", scale=1, max_width=156)
+        elif state.artist:
+            c.draw_text(2, 10, state.artist, scale=1, max_width=156)
+        else:
+            c.draw_text(2, 10, "< ---", scale=1, max_width=156)
+
+        # Row 2 (y = 18): Highlighted current track (auto-scrolls if long)
+        cur_text = state.title or "(Kein Titel)"
+        if state.artist and state.prev_title:
+            cur_text = f"{cur_text} - {state.artist}"
+        c.fill_rect(0, 17, LCD_WIDTH, 9, True)
+        visible_cur = self._marquee_slice(cur_text, 25, self._media_scroll_tick)
+        c.draw_text(2, 18, f">{visible_cur}", scale=1, on=False, max_width=156)
+
+        # Row 3 (y = 26): Next track (if TrackList/history has it) or playback progress bar
+        if state.next_title:
+            c.draw_text(2, 26, f"> {state.next_title}", scale=1, max_width=156)
+        elif state.length_s > 0:
+            frac = min(1.0, max(0.0, state.position_s / state.length_s))
+            c.draw_bar(2, 27, LCD_WIDTH - 4, 5, frac, border=True)
+        else:
+            c.draw_text(2, 26, "> (Warteschlange)", scale=1, max_width=156)
 
         c.draw_softkey_bar(self.current_softkey_labels())
 

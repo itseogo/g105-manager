@@ -81,6 +81,7 @@ def default_lcd_config() -> Dict[str, Any]:
             "profile": True,
             "clock": True,
             "stopwatch": True,
+            "media": True,
         },
         "system_widgets": {
             "clock": True,

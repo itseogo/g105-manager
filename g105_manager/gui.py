@@ -76,6 +76,7 @@ from .config import (
 from .g15_lcd import (
     LCD_HEIGHT,
     LCD_PAGE_CLOCK,
+    LCD_PAGE_MEDIA,
     LCD_PAGE_PROFILE,
     LCD_PAGE_STOPWATCH,
     LCD_PAGE_SYSTEM,
@@ -930,11 +931,13 @@ class G105MainWindow(QMainWindow):
         self.chk_page_profile = QCheckBox("Profil & G-Tasten Übersicht")
         self.chk_page_clock = QCheckBox("Große Uhr & Datum")
         self.chk_page_stopwatch = QCheckBox("Stoppuhr & Countdown-Timer")
+        self.chk_page_media = QCheckBox("Spotify / Media (Play, Stop, <<, >>)")
         for chk in (
             self.chk_page_system,
             self.chk_page_profile,
             self.chk_page_clock,
             self.chk_page_stopwatch,
+            self.chk_page_media,
         ):
             chk.stateChanged.connect(self._on_lcd_settings_changed)
             pages_layout.addWidget(chk)
@@ -1177,6 +1180,7 @@ class G105MainWindow(QMainWindow):
             self.chk_page_profile,
             self.chk_page_clock,
             self.chk_page_stopwatch,
+            self.chk_page_media,
             self.slider_lcd_bl,
             self.slider_kbd_bl,
             *self.lcd_widget_checks.values(),
@@ -1194,6 +1198,7 @@ class G105MainWindow(QMainWindow):
             self.chk_page_profile.setChecked(bool(pages.get(LCD_PAGE_PROFILE, True)))
             self.chk_page_clock.setChecked(bool(pages.get(LCD_PAGE_CLOCK, True)))
             self.chk_page_stopwatch.setChecked(bool(pages.get(LCD_PAGE_STOPWATCH, True)))
+            self.chk_page_media.setChecked(bool(pages.get(LCD_PAGE_MEDIA, True)))
 
             for key, chk in self.lcd_widget_checks.items():
                 chk.setChecked(bool(sw.get(key, True)))
@@ -1227,6 +1232,7 @@ class G105MainWindow(QMainWindow):
         lcd["pages"][LCD_PAGE_PROFILE] = self.chk_page_profile.isChecked()
         lcd["pages"][LCD_PAGE_CLOCK] = self.chk_page_clock.isChecked()
         lcd["pages"][LCD_PAGE_STOPWATCH] = self.chk_page_stopwatch.isChecked()
+        lcd["pages"][LCD_PAGE_MEDIA] = self.chk_page_media.isChecked()
 
         for key, chk in self.lcd_widget_checks.items():
             lcd["system_widgets"][key] = chk.isChecked()

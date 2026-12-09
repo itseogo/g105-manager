@@ -29,7 +29,8 @@ Ein leichtgewichtiges Linux-Desktop-Tool in Python (PyQt5) für die **Logitech G
     - *Profil & G-Tasten Übersicht*
     - *Große Uhr & Datum*
     - *Stoppuhr & Countdown-Timer*
-  - **4 Softkey-Tasten direkt unter dem Display (`LCD2`–`LCD5`)**: lösen die jeweils am unteren Displayrand angezeigte Aktion aus – z. B. bei der Stoppuhr **START/STOP**, **RUNDE/+1m**, **RESET**, **TIMER/STOPP**, bei der Profil-Übersicht **M1 / M2 / M3 / Bank** und bei Uhr/Monitor **Profil / Invertieren / Lautstärke / Helligkeit**.
+    - *Spotify / Media (MPRIS2)*: zeigt aktuellen Titel, vorherigen Titel (Verlauf) sowie nächsten Titel (bei `TrackList`/Verlauf, sonst Fortschrittsbalken) inkl. Steuerung über die 4 Tasten: **Taste 1 = Play/Pause**, **Taste 2 = Stop**, **Taste 3 = Vorheriger Track (`<<`)**, **Taste 4 = Nächster Track (`>>`)**.
+  - **4 Softkey-Tasten direkt unter dem Display (`LCD2`–`LCD5`)**: lösen die jeweils am unteren Displayrand angezeigte Aktion aus – z. B. bei Spotify **PLAY/PAUSE, STOP, <<, >>**, bei der Stoppuhr **START/STOP, RUNDE/+1m, RESET, TIMER/STOPP**, bei der Profil-Übersicht **M1 / M2 / M3 / Bank** und bei Uhr/Monitor **Profil / Invertieren / Lautstärke / Helligkeit**.
   - **Automatischer Lautstärke-Balken**: synchron mit der System-Lautstärke (PipeWire/PulseAudio), blendet sich bei jeder Lautstärkeänderung ein und verschwindet nach 2 Sekunden (konfigurierbar) automatisch wieder.
   - **G-Tasten-Feedback-Overlay**, **Display-Invertierung**, **Live-Vorschau inkl. virtueller 5 Display-Tasten in der GUI** und **Helligkeitsregler** für LCD- & Tastaturbeleuchtung.
 - **HID-/evdev-Diagnose & Live-Monitor** (in der GUI sowie im Terminal per `--probe` / `--debug-hid`).

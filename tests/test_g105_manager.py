@@ -40,12 +40,14 @@ from g105_manager.config import (
 from g105_manager.g15_lcd import (
     LCD_PACKET_SIZE,
     LCD_PAGE_CLOCK,
+    LCD_PAGE_MEDIA,
     LCD_PAGE_PROFILE,
     LCD_PAGE_STOPWATCH,
     LCD_PAGE_SYSTEM,
     G15LcdController,
     LcdCanvas,
 )
+from g105_manager.media import MediaController, MediaState
 from g105_manager.hid_device import (
     EV_KEY,
     G105ReportParser,
@@ -214,6 +216,8 @@ class TestG15Lcd(unittest.TestCase):
             ctrl.handle_lcd_button("LCD1")
             self.assertEqual(ctrl.current_page, LCD_PAGE_STOPWATCH)
             ctrl.handle_lcd_button("LCD1")
+            self.assertEqual(ctrl.current_page, LCD_PAGE_MEDIA)
+            ctrl.handle_lcd_button("LCD1")
             self.assertEqual(ctrl.current_page, LCD_PAGE_SYSTEM)
 
             # Disable profile page -> LCD1 skips straight to clock
@@ -248,6 +252,54 @@ class TestG15Lcd(unittest.TestCase):
             vol, _ = read_system_volume()
             if vol is not None:
                 self.assertGreaterEqual(vol, 0)
+
+    def test_media_page_softkeys_and_history(self) -> None:
+        mc = MediaController()
+        # Track 1 -> Track 2 -> Previous -> Track 1 (gives both prev and next history!)
+        self.assertEqual(mc._update_history("t1", "Song Eins"), ("", ""))
+        self.assertEqual(mc._update_history("t2", "Song Zwei"), ("Song Eins", ""))
+        mc._last_action = "previous"
+        self.assertEqual(mc._update_history("t1", "Song Eins"), ("", "Song Zwei"))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = ConfigManager(path=Path(tmp) / "config.json")
+            ctrl = G15LcdController(get_config=lambda: cfg.data)
+            ctrl.set_page(LCD_PAGE_MEDIA)
+            ctrl._last_media = MediaState(
+                available=True,
+                player_name="SPOTIFY",
+                status="Playing",
+                title="Bohemian Rhapsody",
+                artist="Queen",
+                position_s=84,
+                length_s=354,
+                prev_title="Don't Stop Me Now",
+                next_title="Another One Bites the Dust",
+            )
+            ctrl._last_media_ts = __import__("time").monotonic()
+            self.assertEqual(ctrl.current_softkey_labels(), ("PAUSE", "STOP", "<<", ">>"))
+
+            with mock.patch.object(
+                ctrl._media_controller, "play_pause", return_value=(True, "SPOTIFY: Play/Pause")
+            ) as m_pp, mock.patch.object(
+                ctrl._media_controller, "stop", return_value=(True, "SPOTIFY: Stopp")
+            ) as m_stop, mock.patch.object(
+                ctrl._media_controller, "previous_track", return_value=(True, "SPOTIFY: Vorheriger Titel")
+            ) as m_prev, mock.patch.object(
+                ctrl._media_controller, "next_track", return_value=(True, "SPOTIFY: Nächster Titel")
+            ) as m_next:
+                ctrl.handle_lcd_button("LCD2")
+                ctrl.handle_lcd_button("LCD3")
+                ctrl.handle_lcd_button("LCD4")
+                ctrl.handle_lcd_button("LCD5")
+                m_pp.assert_called_once()
+                m_stop.assert_called_once()
+                m_prev.assert_called_once()
+                m_next.assert_called_once()
+
+            c = LcdCanvas()
+            ctrl._draw_media_page(c, ctrl._last_media)
+            self.assertEqual(len(c.to_g15_packet()), LCD_PACKET_SIZE)
 
 
 class TestActions(unittest.TestCase):
