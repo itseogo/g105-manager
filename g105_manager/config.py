@@ -222,12 +222,21 @@ class ConfigManager:
             return default_config()
 
     def save(self) -> Path:
-        """Atomically persist configuration to disk with UTF-8 encoding."""
+        """Atomically persist configuration to disk with private 0600 permissions."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            os.chmod(self.path.parent, 0o700)
+        except OSError:
+            pass
         tmp_path = self.path.with_suffix(".json.tmp")
-        with tmp_path.open("w", encoding="utf-8") as f:
+        fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(self.data, f, indent=2, ensure_ascii=False)
             f.write("\n")
+        try:
+            os.chmod(tmp_path, 0o600)
+        except OSError:
+            pass
         os.replace(tmp_path, self.path)
         return self.path
 
@@ -329,36 +338,40 @@ class ConfigManager:
             bindings = raw.get("bindings", {})
             if not isinstance(bindings, dict):
                 raise ValueError("Ungültiges Profil-Format (Feld 'bindings' fehlt).")
-            active_count = sum(
-                1
-                for k, v in bindings.items()
-                if k in ALL_G_KEYS
-                and isinstance(v, dict)
-                and v.get("type", ACTION_NONE) != ACTION_NONE
-            )
+            active_count = 0
+            commands: list[Tuple[str, str, str]] = []
+            src_prof = str(raw.get("profile_name", "") or "Profil")
+            for k in ALL_G_KEYS:
+                v = bindings.get(k)
+                if isinstance(v, dict) and v.get("type", ACTION_NONE) != ACTION_NONE:
+                    active_count += 1
+                    if v.get("type") == ACTION_PROGRAM and str(v.get("command", "")).strip():
+                        commands.append((src_prof, k, str(v.get("command", "")).strip()))
             return {
                 "kind": "single_profile",
                 "source_profile": str(raw.get("profile_name", "")),
                 "configured_keys": active_count,
+                "commands": commands,
                 "raw": raw,
             }
 
         if isinstance(raw.get("profiles"), dict):
             active_count = 0
+            commands = []
             for prof in PROFILES:
                 p_dict = raw["profiles"].get(prof, {})
                 if isinstance(p_dict, dict):
-                    active_count += sum(
-                        1
-                        for k, v in p_dict.items()
-                        if k in ALL_G_KEYS
-                        and isinstance(v, dict)
-                        and v.get("type", ACTION_NONE) != ACTION_NONE
-                    )
+                    for k in ALL_G_KEYS:
+                        v = p_dict.get(k)
+                        if isinstance(v, dict) and v.get("type", ACTION_NONE) != ACTION_NONE:
+                            active_count += 1
+                            if v.get("type") == ACTION_PROGRAM and str(v.get("command", "")).strip():
+                                commands.append((prof, k, str(v.get("command", "")).strip()))
             return {
                 "kind": "full_backup",
                 "source_profile": "",
                 "configured_keys": active_count,
+                "commands": commands,
                 "raw": raw,
             }
 

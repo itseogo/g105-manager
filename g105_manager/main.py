@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import signal
 import sys
 import time
@@ -26,7 +27,9 @@ from .hid_device import (
     parse_evdev_event_full,
 )
 
-SINGLE_INSTANCE_KEY = "g105-manager-single-instance"
+def single_instance_key() -> str:
+    """Return a per-user QLocalServer key so multiple Linux users stay isolated."""
+    return f"g105-manager-uid-{os.getuid()}"
 
 
 def run_probe() -> int:
@@ -136,9 +139,10 @@ def run_gui(minimized: bool = False, config_path: Path | None = None) -> int:
     app.setDesktopFileName("g105-manager")
     app.setQuitOnLastWindowClosed(False)
 
-    # Single-instance check: if already running, ask existing instance to show its window
+    # Per-user single-instance check (multi-user safe)
+    socket_key = single_instance_key()
     socket = QLocalSocket()
-    socket.connectToServer(SINGLE_INSTANCE_KEY)
+    socket.connectToServer(socket_key)
     if socket.waitForConnected(250):
         socket.write(b"SHOW")
         socket.flush()
@@ -147,9 +151,10 @@ def run_gui(minimized: bool = False, config_path: Path | None = None) -> int:
         print("Logitech G105 Manager läuft bereits – bestehendes Fenster wird geöffnet.")
         return 0
 
-    QLocalServer.removeServer(SINGLE_INSTANCE_KEY)
+    QLocalServer.removeServer(socket_key)
     server = QLocalServer()
-    server.listen(SINGLE_INSTANCE_KEY)
+    server.setSocketOptions(QLocalServer.UserAccessOption)
+    server.listen(socket_key)
 
     cfg = ConfigManager(path=config_path)
     window = G105MainWindow(cfg)

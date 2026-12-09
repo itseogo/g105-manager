@@ -98,6 +98,7 @@ class TestConfigManager(unittest.TestCase):
             )
             mgr.save()
             self.assertTrue(cfg_path.is_file())
+            self.assertEqual(cfg_path.stat().st_mode & 0o777, 0o600)
 
             reloaded = ConfigManager(path=cfg_path)
             self.assertEqual(reloaded.active_profile, "M2")
@@ -139,9 +140,11 @@ class TestConfigManager(unittest.TestCase):
                 {"label": "Browser", "type": ACTION_PROGRAM, "command": "firefox"},
             )
 
-            # 1. Single-profile export (M1) -> import into M3 of another config
+            # 1. Single-profile export (M1) -> inspect lists commands -> import into M3
             single_file = tmp_dir / "m1.json"
             src_mgr.export_single_profile("M1", single_file)
+            inspected = ConfigManager.inspect_import_file(single_file)
+            self.assertEqual(inspected["commands"], [("M1", "G18", "gnome-calculator")])
 
             dst_mgr = ConfigManager(path=tmp_dir / "dst.json")
             dst_mgr.set_binding(

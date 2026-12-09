@@ -7,7 +7,9 @@ diagnostics dialog, and persistent system tray menu.
 
 from __future__ import annotations
 
+import html
 import logging
+import os
 import shutil
 import sys
 import threading
@@ -103,6 +105,40 @@ from .icon import build_app_icon
 from .sysstats import SystemStatsCollector, list_network_interfaces
 
 logger = logging.getLogger(__name__)
+
+
+def is_current_user_session_active() -> bool:
+    """Return True if this Linux user owns the currently active desktop seat (multi-user safe)."""
+    try:
+        from gi.repository import Gio, GLib
+
+        bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+        user_path = bus.call_sync(
+            "org.freedesktop.login1",
+            "/org/freedesktop/login1",
+            "org.freedesktop.login1.Manager",
+            "GetUser",
+            GLib.Variant("(u)", (os.getuid(),)),
+            None,
+            Gio.DBusCallFlags.NONE,
+            250,
+            None,
+        ).unpack()[0]
+        state = bus.call_sync(
+            "org.freedesktop.login1",
+            user_path,
+            "org.freedesktop.DBus.Properties",
+            "Get",
+            GLib.Variant("(ss)", ("org.freedesktop.login1.User", "State")),
+            None,
+            Gio.DBusCallFlags.NONE,
+            250,
+            None,
+        ).unpack()[0]
+        return str(state) == "active"
+    except Exception:
+        # Non-systemd / minimal environments: assume active
+        return True
 
 
 def is_screen_locked() -> bool:
@@ -617,6 +653,7 @@ class G105MainWindow(QMainWindow):
             on_select_profile=lambda p: self.bridge.m_key_pressed.emit(p),
             on_toggle_invert=self.bridge.lcd_toggle_invert_requested.emit,
             on_backlight_changed=self.bridge.lcd_backlight_synced.emit,
+            is_session_active=is_current_user_session_active,
         )
 
         self.listener = G105BackgroundListener(
@@ -650,6 +687,13 @@ class G105MainWindow(QMainWindow):
         # Start HID background listener & G15 LCD controller
         self.listener.start()
         self.lcd_controller.start()
+
+        # Multi-user seat watcher: re-sync active user's M-LED & LCD when switching back
+        self._was_user_active = is_current_user_session_active()
+        self._session_timer = QTimer(self)
+        self._session_timer.setInterval(2000)
+        self._session_timer.timeout.connect(self._poll_user_session_switch)
+        self._session_timer.start()
 
     def _qt_set_clipboard(self, text: str) -> None:
         cb = QApplication.clipboard()
@@ -1532,7 +1576,18 @@ class G105MainWindow(QMainWindow):
         self.slider_lcd_bl.blockSignals(False)
         self.lbl_lcd_bl.setText(bl_names.get(level, str(level)))
 
+    def _poll_user_session_switch(self) -> None:
+        """When switching back to this user on a multi-user PC, re-apply this user's profile & LCD."""
+        active = is_current_user_session_active()
+        if active and not self._was_user_active:
+            if self.cfg.settings.get("sync_m_leds", True):
+                self.listener.sync_profile_led(self.cfg.active_profile)
+            self.lcd_controller.request_redraw()
+        self._was_user_active = active
+
     def _on_hardware_lcd_key(self, btn_name: str) -> None:
+        if not is_current_user_session_active():
+            return
         note = self.lcd_controller.handle_lcd_button(btn_name)
         if note:
             self.feedback_lbl.setText(note)
@@ -1710,19 +1765,35 @@ class G105MainWindow(QMainWindow):
             )
             return
 
+        commands = info.get("commands", [])
+        cmd_block = ""
+        if commands:
+            preview_lines = [
+                f"• <b>{html.escape(p)}/{html.escape(k)}</b>: <code>{html.escape(c)}</code>"
+                for p, k, c in commands[:12]
+            ]
+            if len(commands) > 12:
+                preview_lines.append(f"• … und {len(commands) - 12} weitere Befehle")
+            cmd_block = (
+                "<br><br><b>Enthaltene Programm-Befehle (bitte prüfen!):</b><br>"
+                + "<br>".join(preview_lines)
+            )
+
         if info["kind"] == "single_profile":
-            src_prof = info["source_profile"] or "Export"
+            src_prof = html.escape(info["source_profile"] or "Export")
             target_prof = self.cfg.active_profile
             prompt = (
-                f"Einzelprofil (<b>{src_prof}</b>, {info['configured_keys']} belegte Tasten) erkannt.\n\n"
-                f"Soll es in das aktuell gewählte Profil <b>{target_prof}</b> geladen werden?\n"
+                f"Einzelprofil (<b>{src_prof}</b>, {info['configured_keys']} belegte Tasten) erkannt.<br><br>"
+                f"Soll es in das aktuell gewählte Profil <b>{target_prof}</b> geladen werden?<br>"
                 f"(Die bestehenden Tasten in {target_prof} werden dabei ersetzt; andere Profile bleiben unverändert.)"
+                f"{cmd_block}"
             )
         else:
             prompt = (
-                f"Komplettes Backup ({info['configured_keys']} belegte Tasten in M1–M3) erkannt.\n\n"
+                f"Komplettes Backup ({info['configured_keys']} belegte Tasten in M1–M3) erkannt.<br><br>"
                 "Sollen alle Profile (M1–M3), Tastatur-Modell, LCD- und Systemeinstellungen "
                 "aus diesem Backup übernommen werden?"
+                f"{cmd_block}"
             )
 
         answer = QMessageBox.question(
@@ -1777,12 +1848,19 @@ class G105MainWindow(QMainWindow):
                 self._notify("Profil gewechselt", f"Aktives Profil: {profile}")
 
     def _on_hardware_m_key(self, m_key: str) -> None:
+        if not is_current_user_session_active():
+            return
+        if self.cfg.settings.get("block_on_lock_screen", True) and is_screen_locked():
+            return
         if not self.cfg.settings.get("hardware_m_keys_enabled", True):
             return
         if m_key in PROFILES:
             self.select_profile(m_key, from_hardware=True)
 
     def _on_hardware_g_key(self, g_key: str) -> None:
+        if not is_current_user_session_active():
+            logger.info("Ignoriere %s, da ein anderer Benutzer aktiv ist.", g_key)
+            return
         if self.cfg.settings.get("block_on_lock_screen", True) and is_screen_locked():
             logger.info("Ignoriere %s, da der Bildschirm gesperrt ist.", g_key)
             return
@@ -1912,6 +1990,8 @@ class G105MainWindow(QMainWindow):
 
     def _shutdown(self) -> None:
         self._autosave_timer.stop()
+        if hasattr(self, "_session_timer"):
+            self._session_timer.stop()
         self.listener.stop()
         self.lcd_controller.stop()
         self.executor.close()

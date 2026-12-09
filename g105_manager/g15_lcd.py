@@ -525,12 +525,14 @@ class G15LcdController:
         on_select_profile: Optional[Callable[[str], None]] = None,
         on_toggle_invert: Optional[Callable[[], None]] = None,
         on_backlight_changed: Optional[Callable[[int], None]] = None,
+        is_session_active: Optional[Callable[[], bool]] = None,
     ) -> None:
         self._get_config = get_config
         self._on_preview_frame = on_preview_frame
         self._on_select_profile = on_select_profile
         self._on_toggle_invert = on_toggle_invert
         self._on_backlight_changed = on_backlight_changed
+        self._is_session_active = is_session_active
         self._device = G15LcdDevice()
         self._stats_collector = SystemStatsCollector()
         self._media_controller = MediaController()
@@ -1260,7 +1262,20 @@ class G15LcdController:
 
     def _run(self) -> None:
         was_enabled = True
+        was_active = True
         while not self._stop_event.is_set():
+            # Multi-user safety: pause LCD writes & release hidraw while another user is active
+            if self._is_session_active is not None and not self._is_session_active():
+                if was_active:
+                    was_active = False
+                    self._device.close()
+                self._wake_event.wait(timeout=1.5)
+                self._wake_event.clear()
+                continue
+
+            force_push = not was_active
+            was_active = True
+
             lcd_cfg = self._lcd_settings()
             enabled = bool(lcd_cfg.get("enabled", True))
             invert = bool(lcd_cfg.get("invert", False))
@@ -1269,7 +1284,7 @@ class G15LcdController:
                 was_enabled = True
                 canvas, title = self.render_current_frame()
                 pkt = canvas.to_g15_packet(invert=invert)
-                self._device.write_packet(pkt)
+                self._device.write_packet(pkt, force=force_push)
                 if self._on_preview_frame is not None:
                     try:
                         self._on_preview_frame(canvas.to_preview_rgb(invert=invert), title)
