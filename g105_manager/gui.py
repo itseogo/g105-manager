@@ -259,7 +259,7 @@ class HidDiagnosticsDialog(QDialog):
                     "separate USB-Gerät 046d:c227 (G15 Gamepanel LCD = G1–G6 & M1–M3) fehlt!"
                 )
                 lines.append(
-                    "In VirtualBox unter Geräte -> USB bitte zusätzlich 'Logitech G15 Gamepanel LCD (046d:c227)' aktivieren."
+                    "Bitte per `lsusb` prüfen, ob das zweite USB-Gerät 046d:c227 am System erkannt wird."
                 )
         self.env_text.setPlainText("\n".join(lines))
 
@@ -1498,7 +1498,7 @@ class G105MainWindow(QMainWindow):
         gpu_txt = f"{int(round(sample.gpu_temp_c))}°C" if sample.gpu_temp_c is not None else "kein Sensor"
         extra = ""
         if sample.gpu_temp_c is None and sample.cpu_temp_c is None:
-            extra = " (In VirtualBox werden physische Temp-Sensoren nicht durchgereicht – auf einem echten Linux-PC erscheinen echte °C-Werte automatisch.)"
+            extra = " (Keine Hardware-Temperatursensoren unter /sys/class/hwmon oder nvidia-smi gefunden.)"
         self.sensor_status_lbl.setText(
             f"Erkannte Sensoren: CPU-Temp: {cpu_txt} | GPU-Temp: {gpu_txt}{extra}"
         )

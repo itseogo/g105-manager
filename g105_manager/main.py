@@ -73,7 +73,7 @@ def run_probe() -> int:
             "  (G15 Gamepanel LCD). Auf der G15 Refresh senden G1–G6 und M1–M3 über 046d:c227!"
         )
         print(
-            "  Falls VirtualBox genutzt wird: Geräte -> USB -> 'Logitech G15 Gamepanel LCD' aktivieren."
+            "  Bitte per `lsusb` prüfen, ob das zweite USB-Gerät 046d:c227 erkannt wird."
         )
         return 1
 

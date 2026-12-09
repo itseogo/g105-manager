@@ -94,7 +94,7 @@ cd g105-manager
 git pull
 ```
 
-## Technischer Hintergrund & VirtualBox-Hinweis
+## Technischer Hintergrund
 
 ### Logitech G105 (`046d:c248`)
 - **Interface 0**: Standard-Tastatur.
@@ -108,7 +108,6 @@ Die G15 Refresh besitzt einen internen USB-Hub mit **zwei getrennten USB-Geräte
 - **`046d:c227`** (*G15 GamePanel LCD*): **G1–G6, M1–M3, MR, LCD und M-LEDs**.
   - Unter Linux (Kernel ≥ 5.5) übernimmt der Kernel-Treiber `hid-lg-g15` automatisch das Gerät und stellt `/dev/input/eventX` (`KEY_MACRO1`–`KEY_MACRO6`, `KEY_MACRO_PRESET1`–`3`) sowie `/sys/class/leds/g15::macro_preset{1,2,3}/brightness` bereit.
   - Ohne `hid-lg-g15` liest das Tool alternativ direkt vom `hidraw`-Interface (`Report 0x02`).
-- **VirtualBox-Hinweis**: In den VM-Einstellungen unter **USB** den **USB-3.0-(xHCI)-Controller** wählen und einen USB-Filter für `046d:c227` (G15 GamePanel LCD) hinzufügen.
 
 ## Deinstallation
 

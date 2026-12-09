@@ -497,8 +497,7 @@ class G105HidConnection:
             if has_g15_keyboard_without_gkeys():
                 raise FileNotFoundError(
                     "Logitech G15 Refresh Tastatur (046d:c226) erkannt, aber das "
-                    "G-Tasten/LCD-Gerät (046d:c227) fehlt! In VirtualBox unter "
-                    "Geräte → USB bitte auch „Logitech G15 Gamepanel LCD (046d:c227)“ durchreichen."
+                    "G-Tasten/LCD-Gerät (046d:c227) fehlt. Bitte USB-Verbindung prüfen (lsusb)."
                 )
             raise FileNotFoundError(
                 "Keine Logitech G105 (046d:c248), G15 (046d:c227/c222) "
