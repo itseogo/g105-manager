@@ -10,10 +10,30 @@ import copy
 import json
 import os
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Tuple
+
+from . import MODEL_AUTO, MODEL_SPECS, PID_TO_MODEL, VALID_MODELS
 
 PROFILES = ("M1", "M2", "M3")
-G_KEYS = ("G1", "G2", "G3", "G4", "G5", "G6")
+ALL_G_KEYS: Tuple[str, ...] = tuple(f"G{i}" for i in range(1, 19))  # G1..G18
+G_KEYS = ALL_G_KEYS[:6]  # Legacy alias for G1..G6
+
+
+def g_keys_for_model(model: str, detected_pid: int | None = None) -> Tuple[str, ...]:
+    """Return ('G1'..'G6') or ('G1'..'G18') for the chosen or auto-detected model."""
+    resolved = model
+    if resolved == MODEL_AUTO and detected_pid is not None:
+        resolved = PID_TO_MODEL.get(detected_pid, MODEL_AUTO)
+    count = int(MODEL_SPECS.get(resolved, MODEL_SPECS[MODEL_AUTO])["g_keys"])
+    return ALL_G_KEYS[:count]
+
+
+def model_has_lcd(model: str, detected_pid: int | None = None) -> bool:
+    """Return True if the selected/detected keyboard model features a 160x43 LCD."""
+    resolved = model
+    if resolved == MODEL_AUTO and detected_pid is not None:
+        resolved = PID_TO_MODEL.get(detected_pid, MODEL_AUTO)
+    return bool(MODEL_SPECS.get(resolved, MODEL_SPECS[MODEL_AUTO])["has_lcd"])
 
 ACTION_NONE = "none"
 ACTION_PROGRAM = "program"
@@ -74,13 +94,14 @@ def default_lcd_config() -> Dict[str, Any]:
 
 
 def default_config() -> Dict[str, Any]:
-    """Return the full default configuration dictionary."""
+    """Return the full default configuration dictionary (stores all G1–G18 safely)."""
     profiles: Dict[str, Dict[str, Dict[str, Any]]] = {}
     for profile in PROFILES:
-        profiles[profile] = {g_key: default_key_binding() for g_key in G_KEYS}
+        profiles[profile] = {g_key: default_key_binding() for g_key in ALL_G_KEYS}
 
     return {
-        "version": 1,
+        "version": 2,
+        "keyboard_model": MODEL_AUTO,
         "active_profile": "M1",
         "settings": {
             "hardware_m_keys_enabled": True,
@@ -101,6 +122,10 @@ def normalize_config(raw: Any) -> Dict[str, Any]:
     cfg = default_config()
     if not isinstance(raw, dict):
         return cfg
+
+    model = raw.get("keyboard_model")
+    if model in VALID_MODELS:
+        cfg["keyboard_model"] = model
 
     active = raw.get("active_profile")
     if active in PROFILES:
@@ -147,7 +172,7 @@ def normalize_config(raw: Any) -> Dict[str, Any]:
             raw_prof = raw_profiles.get(profile)
             if not isinstance(raw_prof, dict):
                 continue
-            for g_key in G_KEYS:
+            for g_key in ALL_G_KEYS:
                 raw_binding = raw_prof.get(g_key)
                 if not isinstance(raw_binding, dict):
                     continue
@@ -197,6 +222,16 @@ class ConfigManager:
             f.write("\n")
         os.replace(tmp_path, self.path)
         return self.path
+
+    @property
+    def keyboard_model(self) -> str:
+        return self.data["keyboard_model"]
+
+    @keyboard_model.setter
+    def keyboard_model(self, model: str) -> None:
+        if model not in VALID_MODELS:
+            raise ValueError(f"Ungültiges Tastatur-Modell: {model}")
+        self.data["keyboard_model"] = model
 
     @property
     def active_profile(self) -> str:

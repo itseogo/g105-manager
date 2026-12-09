@@ -30,12 +30,12 @@ SINGLE_INSTANCE_KEY = "g105-manager-single-instance"
 
 
 def run_probe() -> int:
-    """Print detected Logitech G105 (046d:c248) and G15 (046d:c227/c226/c222) interfaces."""
+    """Print detected Logitech G105 (c248), G15 (c227/c226/c222), and G510 (c22d/c22e) interfaces."""
     print(
-        f"Logitech G105 / G15 Diagnose "
-        f"(G105={VENDOR_ID:04x}:{PID_G105:04x}, G15={VENDOR_ID:04x}:{PID_G15_V2_GKEYS:04x})"
+        f"Logitech G105 / G15 / G510 Diagnose "
+        f"(G105={VENDOR_ID:04x}:{PID_G105:04x}, G15={VENDOR_ID:04x}:{PID_G15_V2_GKEYS:04x}, G510=046d:c22d/c22e)"
     )
-    print("-" * 72)
+    print("-" * 78)
     interfaces = discover_g105_interfaces(include_companion_kbd=True)
     if not interfaces:
         print("Status: Keine Logitech G105 oder G15 aktuell gefunden.")

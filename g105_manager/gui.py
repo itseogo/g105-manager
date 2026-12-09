@@ -49,9 +49,13 @@ from PyQt5.QtWidgets import (
 )
 
 from . import (
+    MODEL_AUTO,
+    MODEL_SPECS,
     PID_G105,
     PID_G15_V2_GKEYS,
     PID_G15_V2_KBD,
+    PID_G510_NO_AUDIO,
+    VALID_MODELS,
     VENDOR_ID,
     __app_name__,
     __version__,
@@ -61,12 +65,13 @@ from .config import (
     ACTION_NONE,
     ACTION_PROGRAM,
     ACTION_TEXT,
-    G_KEYS,
+    ALL_G_KEYS,
     PASTE_CLIPBOARD_CTRL_SHIFT_V,
     PASTE_CLIPBOARD_CTRL_V,
     PASTE_XDOTOOL_TYPE,
     PROFILES,
     ConfigManager,
+    g_keys_for_model,
 )
 from .g15_lcd import (
     LCD_HEIGHT,
@@ -105,16 +110,17 @@ class HidDiagnosticsDialog(QDialog):
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Logitech G105 / G15 – HID- & evdev-Diagnose")
-        self.resize(700, 490)
+        self.setWindowTitle("Logitech G105 / G15 / G510 – HID- & evdev-Diagnose")
+        self.resize(720, 500)
 
         layout = QVBoxLayout(self)
         layout.setSpacing(10)
 
         info_lbl = QLabel(
-            f"Sucht nach <b>Logitech G105</b> (<code>{VENDOR_ID:04x}:{PID_G105:04x}</code>) "
-            f"und <b>Logitech G15</b> (<code>{VENDOR_ID:04x}:{PID_G15_V2_GKEYS:04x}</code>) "
-            "und zeigt eingehende Roh-Pakete von G1–G6 / M1–M3 in Echtzeit an."
+            f"Sucht nach <b>Logitech G105</b> (<code>{VENDOR_ID:04x}:{PID_G105:04x}</code>), "
+            f"<b>G15</b> (<code>{VENDOR_ID:04x}:{PID_G15_V2_GKEYS:04x}</code>) und "
+            f"<b>G510</b> (<code>{VENDOR_ID:04x}:{PID_G510_NO_AUDIO:04x}</code>/<code>c22e</code>) "
+            "und zeigt eingehende Roh-Pakete von G1–G18 / M1–M3 in Echtzeit an."
         )
         info_lbl.setWordWrap(True)
         layout.addWidget(info_lbl)
@@ -410,14 +416,15 @@ class G105MainWindow(QMainWindow):
         super().__init__()
         self.cfg = config_manager
         self._connected = False
-        self._status_text = "Suche nach Logitech G105 / G15…"
+        self._status_text = "Suche nach Logitech G105 / G15 / G510…"
         self._diag_dialog: Optional[HidDiagnosticsDialog] = None
         self._is_quitting = False
         self._dirty = False
+        self._key_bank_filter = "all"  # "all", "1-6", "7-12", "13-18"
 
-        self.setWindowTitle(f"{__app_name__} (G105 046d:c248 / G15 046d:c227)")
-        self.resize(860, 740)
-        self.setMinimumSize(720, 560)
+        self.setWindowTitle(f"{__app_name__} (G105 / G15 / G510)")
+        self.resize(920, 760)
+        self.setMinimumSize(760, 580)
 
         # Bridge & executor
         self.bridge = ListenerBridge()
@@ -455,6 +462,7 @@ class G105MainWindow(QMainWindow):
         self._apply_theme_styles()
         self._build_ui()
         self._build_tray()
+        self._load_model_into_ui()
         self._load_active_profile_into_ui()
         self._load_settings_into_ui()
         self._load_lcd_settings_into_ui()
@@ -565,6 +573,21 @@ class G105MainWindow(QMainWindow):
         title_col.addWidget(self.status_lbl)
         header_layout.addLayout(title_col, stretch=1)
 
+        # Keyboard model selector (saved in config.json)
+        model_lbl = QLabel("Tastatur:")
+        model_lbl.setStyleSheet("font-weight: 600;")
+        header_layout.addWidget(model_lbl)
+
+        self.model_combo = QComboBox()
+        self.model_combo.setToolTip(
+            "Wähle dein Tastatur-Modell (6 G-Tasten bei G105/G15 v2 oder 18 G-Tasten bei G510/G15 v1)"
+        )
+        for m_id in VALID_MODELS:
+            self.model_combo.addItem(str(MODEL_SPECS[m_id]["short"]), m_id)
+        self.model_combo.setMinimumWidth(145)
+        self.model_combo.currentIndexChanged.connect(self._on_model_combo_changed)
+        header_layout.addWidget(self.model_combo)
+
         # Profile selector (M1 / M2 / M3)
         prof_label = QLabel("Profil:")
         prof_label.setStyleSheet("font-weight: 600;")
@@ -589,20 +612,46 @@ class G105MainWindow(QMainWindow):
 
         main_layout.addWidget(header)
 
-        # Tabs: G-Tasten & Einstellungen
-        tabs = QTabWidget()
-        tabs.setDocumentMode(True)
-        main_layout.addWidget(tabs, stretch=1)
+        # Tabs: G-Tasten, LCD & Einstellungen
+        self.tabs = QTabWidget()
+        self.tabs.setDocumentMode(True)
+        main_layout.addWidget(self.tabs, stretch=1)
 
-        # Tab 1: G1–G6 bindings
+        # Tab 1: G-Tasten bindings (dynamically G1–G6 or G1–G18)
         keys_container = QWidget()
         keys_outer = QVBoxLayout(keys_container)
         keys_outer.setContentsMargins(16, 12, 16, 12)
         keys_outer.setSpacing(10)
 
+        banner_row = QHBoxLayout()
+        banner_row.setSpacing(10)
         self.profile_banner = QLabel()
         self.profile_banner.setObjectName("MutedHint")
-        keys_outer.addWidget(self.profile_banner)
+        banner_row.addWidget(self.profile_banner, stretch=1)
+
+        # Bank filter bar (only visible for 18-key models like G510 / G15 v1)
+        self.bank_filter_widget = QWidget()
+        bank_layout = QHBoxLayout(self.bank_filter_widget)
+        bank_layout.setContentsMargins(0, 0, 0, 0)
+        bank_layout.setSpacing(4)
+        self.bank_btn_group = QButtonGroup(self)
+        self.bank_btn_group.setExclusive(True)
+        self.bank_buttons: Dict[str, QPushButton] = {}
+        for bank_id, bank_label in (
+            ("all", "Alle (G1–G18)"),
+            ("1-6", "G1–G6"),
+            ("7-12", "G7–G12"),
+            ("13-18", "G13–G18"),
+        ):
+            b = QPushButton(bank_label)
+            b.setCheckable(True)
+            b.setChecked(bank_id == "all")
+            b.clicked.connect(lambda checked, bid=bank_id: self._set_key_bank_filter(bid))
+            self.bank_btn_group.addButton(b)
+            self.bank_buttons[bank_id] = b
+            bank_layout.addWidget(b)
+        banner_row.addWidget(self.bank_filter_widget)
+        keys_outer.addLayout(banner_row)
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -613,7 +662,7 @@ class G105MainWindow(QMainWindow):
         scroll_layout.setSpacing(10)
 
         self.key_cards: Dict[str, GKeyCard] = {}
-        for g_key in G_KEYS:
+        for g_key in ALL_G_KEYS:
             card = GKeyCard(g_key)
             card.changed.connect(self._on_card_changed)
             card.test_requested.connect(self._on_test_key)
@@ -623,10 +672,10 @@ class G105MainWindow(QMainWindow):
         scroll_layout.addStretch(1)
         scroll.setWidget(scroll_content)
         keys_outer.addWidget(scroll, stretch=1)
-        tabs.addTab(keys_container, "G-Tasten (G1–G6)")
+        self.tabs.addTab(keys_container, "G-Tasten (G1–G6)")
 
-        # Tab 2: G15 LCD Display
-        tabs.addTab(self._build_lcd_tab(), "G15 LCD-Display")
+        # Tab 2: G15 / G510 LCD Display
+        self.tabs.addTab(self._build_lcd_tab(), "LCD-Display (G15 / G510)")
 
         # Tab 3: Settings
         settings_page = QWidget()
@@ -634,9 +683,20 @@ class G105MainWindow(QMainWindow):
         settings_layout.setContentsMargins(20, 18, 20, 18)
         settings_layout.setSpacing(14)
 
-        hw_group = QGroupBox("Tastatur & Hardware (Logitech G105 / G15)")
+        hw_group = QGroupBox("Tastatur & Hardware (Logitech G105 / G15 / G510)")
         hw_layout = QVBoxLayout(hw_group)
         hw_layout.setSpacing(8)
+
+        model_settings_row = QHBoxLayout()
+        model_settings_row.addWidget(QLabel("Ausgewähltes Tastatur-Modell:"))
+        self.settings_model_combo = QComboBox()
+        for m_id in VALID_MODELS:
+            self.settings_model_combo.addItem(str(MODEL_SPECS[m_id]["name"]), m_id)
+        self.settings_model_combo.currentIndexChanged.connect(
+            self._on_settings_model_combo_changed
+        )
+        model_settings_row.addWidget(self.settings_model_combo, stretch=1)
+        hw_layout.addLayout(model_settings_row)
 
         self.chk_hw_m_keys = QCheckBox(
             "Profilwechsel per echter M1–M3-Taste an der Tastatur aktivieren"
@@ -708,7 +768,7 @@ class G105MainWindow(QMainWindow):
         settings_layout.addWidget(app_group)
 
         settings_layout.addStretch(1)
-        tabs.addTab(settings_page, "Einstellungen")
+        self.tabs.addTab(settings_page, "Einstellungen")
 
         # Footer bar
         footer = QFrame()
@@ -962,6 +1022,71 @@ class G105MainWindow(QMainWindow):
         state = "Pausiert" if paused else ("Verbunden" if self._connected else "Getrennt")
         self.tray_icon.setToolTip(f"{__app_name__} v{__version__} – Profil {prof} ({state})")
 
+    def _active_g_keys(self) -> tuple[str, ...]:
+        return g_keys_for_model(self.cfg.keyboard_model, self.listener.detected_pid)
+
+    def _load_model_into_ui(self) -> None:
+        model = self.cfg.keyboard_model
+        for combo in (self.model_combo, self.settings_model_combo):
+            combo.blockSignals(True)
+            idx = combo.findData(model)
+            combo.setCurrentIndex(idx if idx >= 0 else 0)
+            combo.blockSignals(False)
+        self._apply_visible_g_keys()
+
+    def _on_model_combo_changed(self) -> None:
+        model = str(self.model_combo.currentData() or MODEL_AUTO)
+        self.select_keyboard_model(model)
+
+    def _on_settings_model_combo_changed(self) -> None:
+        model = str(self.settings_model_combo.currentData() or MODEL_AUTO)
+        self.select_keyboard_model(model)
+
+    def select_keyboard_model(self, model: str) -> None:
+        if model not in VALID_MODELS:
+            return
+        changed = self.cfg.keyboard_model != model
+        self.cfg.keyboard_model = model
+        self._load_model_into_ui()
+        if changed:
+            self._dirty = True
+            self._autosave_timer.start()
+            self.lcd_controller.request_redraw()
+            self.feedback_lbl.setText(
+                f"Tastatur-Modell gespeichert: {MODEL_SPECS[model]['name']}"
+            )
+
+    def _set_key_bank_filter(self, bank_id: str) -> None:
+        self._key_bank_filter = bank_id
+        self._apply_visible_g_keys()
+
+    def _apply_visible_g_keys(self) -> None:
+        active_keys = self._active_g_keys()
+        is_18 = len(active_keys) > 6
+        self.bank_filter_widget.setVisible(is_18)
+        self.tabs.setTabText(0, "G-Tasten (G1–G18)" if is_18 else "G-Tasten (G1–G6)")
+
+        if is_18:
+            if self._key_bank_filter == "1-6":
+                shown = set(ALL_G_KEYS[0:6])
+            elif self._key_bank_filter == "7-12":
+                shown = set(ALL_G_KEYS[6:12])
+            elif self._key_bank_filter == "13-18":
+                shown = set(ALL_G_KEYS[12:18])
+            else:
+                shown = set(ALL_G_KEYS)
+        else:
+            shown = set(active_keys)
+
+        for g_key, card in self.key_cards.items():
+            card.setVisible(g_key in shown)
+
+        prof = self.cfg.active_profile
+        key_range = "G1 bis G18" if is_18 else "G1 bis G6"
+        self.profile_banner.setText(
+            f"Aktives Profil: <b>{prof}</b> – Belegung für die Makro-Tasten {key_range}:"
+        )
+
     def _load_active_profile_into_ui(self) -> None:
         prof = self.cfg.active_profile
         for p, btn in self.profile_buttons.items():
@@ -969,11 +1094,9 @@ class G105MainWindow(QMainWindow):
         for p, act in self.tray_profile_actions.items():
             act.setChecked(p == prof)
 
-        self.profile_banner.setText(
-            f"Aktives Profil: <b>{prof}</b> – Belegung für die Makro-Tasten G1 bis G6:"
-        )
         for g_key, card in self.key_cards.items():
             card.set_binding(self.cfg.get_binding(prof, g_key))
+        self._apply_visible_g_keys()
 
     def _load_settings_into_ui(self) -> None:
         s = self.cfg.settings
@@ -1039,12 +1162,16 @@ class G105MainWindow(QMainWindow):
             bl_names = {0: "Aus", 1: "Mittel", 2: "Hell"}
             lcd_bl = get_g15_backlight("lcd")
             if lcd_bl is not None:
-                self.slider_lcd_bl.setValue(lcd_bl[0])
-                self.lbl_lcd_bl.setText(bl_names.get(lcd_bl[0], str(lcd_bl[0])))
+                cur, mx = lcd_bl
+                lvl = 0 if cur <= 0 else (2 if cur >= mx else 1)
+                self.slider_lcd_bl.setValue(lvl)
+                self.lbl_lcd_bl.setText(bl_names.get(lvl, str(lvl)))
             kbd_bl = get_g15_backlight("kbd")
             if kbd_bl is not None:
-                self.slider_kbd_bl.setValue(kbd_bl[0])
-                self.lbl_kbd_bl.setText(bl_names.get(kbd_bl[0], str(kbd_bl[0])))
+                cur, mx = kbd_bl
+                lvl = 0 if cur <= 0 else (2 if cur >= mx else 1)
+                self.slider_kbd_bl.setValue(lvl)
+                self.lbl_kbd_bl.setText(bl_names.get(lvl, str(lvl)))
         finally:
             for w in all_widgets:
                 w.blockSignals(False)
@@ -1203,6 +1330,8 @@ class G105MainWindow(QMainWindow):
         color = "#16A34A" if connected else "#D97706"
         self.status_lbl.setText(f"<span style='color:{color}; font-weight:600;'>●</span> {message}")
         self.act_status.setText(message)
+        if self.cfg.keyboard_model == MODEL_AUTO:
+            self._apply_visible_g_keys()
         self._refresh_icons()
 
     def _on_raw_packet(self, packet: bytes) -> None:

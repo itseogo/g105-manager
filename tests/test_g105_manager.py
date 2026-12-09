@@ -15,17 +15,27 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from g105_manager import PID_G105, PID_G15_V2_GKEYS
+from g105_manager import (
+    MODEL_AUTO,
+    MODEL_G105,
+    MODEL_G15_V2,
+    MODEL_G510,
+    PID_G105,
+    PID_G15_V2_GKEYS,
+    PID_G510_NO_AUDIO,
+)
 from g105_manager.actions import ActionExecutor, parse_command_args
 from g105_manager.config import (
     ACTION_NONE,
     ACTION_PROGRAM,
     ACTION_TEXT,
+    ALL_G_KEYS,
     G_KEYS,
     PASTE_CLIPBOARD_CTRL_SHIFT_V,
     PASTE_CLIPBOARD_CTRL_V,
     PROFILES,
     ConfigManager,
+    g_keys_for_model,
 )
 from g105_manager.g15_lcd import (
     LCD_PACKET_SIZE,
@@ -161,6 +171,16 @@ class TestG105ReportParser(unittest.TestCase):
         # KEY_KBD_LCD_MENU1 (0x2b8) press -> LCD1
         ev_lcd1_down = struct.pack("llHHi", 0, 0, EV_KEY, 0x2B8, 1)
         self.assertEqual(parse_evdev_event_full(ev_lcd1_down), ([], [], ["LCD1"]))
+        # KEY_MACRO18 (0x2a1) press -> G18 (Logitech G510 / G15 v1)
+        ev_g18_down = struct.pack("llHHi", 0, 0, EV_KEY, 0x2A1, 1)
+        self.assertEqual(parse_evdev_event_full(ev_g18_down), (["G18"], [], []))
+
+    def test_keyboard_model_gkey_counts(self) -> None:
+        self.assertEqual(len(g_keys_for_model(MODEL_G105)), 6)
+        self.assertEqual(len(g_keys_for_model(MODEL_G15_V2)), 6)
+        self.assertEqual(len(g_keys_for_model(MODEL_G510)), 18)
+        self.assertEqual(len(g_keys_for_model(MODEL_AUTO, PID_G510_NO_AUDIO)), 18)
+        self.assertEqual(len(g_keys_for_model(MODEL_AUTO, PID_G15_V2_GKEYS)), 6)
 
 
 class TestG15Lcd(unittest.TestCase):
@@ -290,8 +310,17 @@ class TestGuiSmoke(unittest.TestCase):
                 card_g2.mode_combo.setCurrentIndex(idx_text)
                 card_g2.text_edit.setPlainText("Hallo Zorin OS!\nUmlaute: äöüß")
 
+                # Switch to G510 (18 G-keys) and edit G18 in M2
+                win.select_keyboard_model(MODEL_G510)
+                self.assertEqual(len(win._active_g_keys()), 18)
+                card_g18 = win.key_cards["G18"]
+                idx_prog2 = card_g18.mode_combo.findData(ACTION_PROGRAM)
+                card_g18.mode_combo.setCurrentIndex(idx_prog2)
+                card_g18.command_edit.setText("gnome-calculator")
+
                 win._save_config_explicit()
                 saved = json.loads(cfg_path.read_text(encoding="utf-8"))
+                self.assertEqual(saved["keyboard_model"], MODEL_G510)
                 self.assertEqual(saved["active_profile"], "M2")
                 self.assertEqual(
                     saved["profiles"]["M1"]["G1"]["command"],
@@ -300,6 +329,10 @@ class TestGuiSmoke(unittest.TestCase):
                 self.assertEqual(
                     saved["profiles"]["M2"]["G2"]["text"],
                     "Hallo Zorin OS!\nUmlaute: äöüß",
+                )
+                self.assertEqual(
+                    saved["profiles"]["M2"]["G18"]["command"],
+                    "gnome-calculator",
                 )
             finally:
                 win._is_quitting = True

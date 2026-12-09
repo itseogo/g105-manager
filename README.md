@@ -1,19 +1,21 @@
-# Logitech G105 & G15 Manager für Zorin OS (Linux)
+# Logitech G105, G15 & G510 Manager für Zorin OS (Linux)
 
-Ein leichtgewichtiges Linux-Desktop-Tool in Python (PyQt5) für die **Logitech G105** (`046d:c248`) und **Logitech G15 / G15 Refresh** (`046d:c227` / `046d:c222`), optimiert für **Zorin OS (Ubuntu-Basis, GNOME, Wayland & X11)**.
+Ein leichtgewichtiges Linux-Desktop-Tool in Python (PyQt5) für die **Logitech G105** (`046d:c248`), **Logitech G15 / G15 Refresh** (`046d:c227` / `046d:c222`) und **Logitech G510 / G510s** (`046d:c22d` / `046d:c22e`), optimiert für **Zorin OS (Ubuntu-Basis, GNOME, Wayland & X11)**.
 
 ## Unterstützte Tastaturen
 
-| Modell | USB-ID (G-/M-Tasten) | Treiber / Zugriff |
-|---|---|---|
-| **Logitech G105** | `046d:c248` (Interface 1) | `hidapi` / `/dev/hidraw*` |
-| **Logitech G15 Refresh (v2)** | `046d:c227` (G15 GamePanel LCD) | Kernel `hid-lg-g15` (`evdev`) + `hidraw`-Fallback |
-| **Logitech G15 Original (v1)** | `046d:c222` | Kernel `hid-lg-g15` (`evdev`) |
+| Modell | G-Tasten | LCD (160×43) | USB-ID (G-/M-Tasten) | Treiber / Zugriff |
+|---|---|---|---|---|
+| **Logitech G105** | 6 (`G1`–`G6`) | Nein | `046d:c248` (IF 1) | `hidapi` / `/dev/hidraw*` |
+| **Logitech G15 Refresh (v2)** | 6 (`G1`–`G6`) | Ja | `046d:c227` | Kernel `hid-lg-g15` (`evdev`) + `hidraw` |
+| **Logitech G15 Original (v1)** | 18 (`G1`–`G18`) | Ja | `046d:c222` | Kernel `hid-lg-g15` (`evdev`) + `hidraw` |
+| **Logitech G510 / G510s** | 18 (`G1`–`G18`) | Ja | `046d:c22d` / `046d:c22e` | Kernel `hid-lg-g15` (`evdev`) + `hidraw` |
 
 ## Funktionen
 
+- **Tastatur-Modell-Auswahl (gespeichert in `config.json`)**: Wähle oben in der Oberfläche oder in den Einstellungen zwischen *Automatisch erkennen*, *G105 (6G)*, *G15 v2 (6G + LCD)*, *G15 v1 (18G + LCD)* und *G510 / G510s (18G + LCD)*. Bei 18-Tasten-Modellen erscheinen automatisch **G1–G18** inkl. Gruppen-Filter (`G1–G6`, `G7–G12`, `G13–G18`).
 - **Profile M1, M2, M3**: Wechsel direkt in der Oberfläche, über das System-Tray-Menü oder per echter **M1–M3-Taste** an der Tastatur (inkl. M1–M3-LED-Synchronisation).
-- **Belegung der Tasten G1–G6** pro Profil:
+- **Belegung der Tasten G1–G6 bzw. G1–G18** pro Profil:
   - **Programm starten** (inkl. Datei-Auswahldialog, Argument- und `~`/`$HOME`-Unterstützung via `subprocess.Popen`).
   - **Text einfügen** (mehrzeiliges Textfeld mit voller Unterstützung für Umlaute `äöüÄÖÜß` und Sonderzeichen).
   - **Testen-Button** pro Taste zum direkten Ausprobieren.

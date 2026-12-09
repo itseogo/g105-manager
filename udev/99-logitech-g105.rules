@@ -1,5 +1,5 @@
-# udev-Regeln für Logitech G105 (046d:c248) & Logitech G15 (046d:c227 / c226 / c222)
-# Erlaubt den Zugriff auf G1–G6, M1–M3 und M-LEDs ohne dauerhafte Root-Rechte.
+# udev-Regeln für Logitech G105 (046d:c248), G15 (046d:c227 / c226 / c222) & G510 (046d:c22d / c22e)
+# Erlaubt den Zugriff auf G1–G18, M1–M3, LCD-Display und LEDs ohne dauerhafte Root-Rechte.
 # Zielpfad: /etc/udev/rules.d/99-logitech-g105.rules
 
 # --- Logitech G105 (046d:c248) ---
@@ -14,12 +14,21 @@ KERNEL=="event*", SUBSYSTEM=="input", ATTRS{idVendor}=="046d", ATTRS{idProduct}=
 KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="c226", MODE="0666", TAG+="uaccess"
 SUBSYSTEM=="usb", ATTR{idVendor}=="046d", ATTR{idProduct}=="c226", MODE="0666", TAG+="uaccess"
 
-# --- Logitech G15 Original / v1 (046d:c222 = G-Tasten & LCD) ---
+# --- Logitech G15 Original / v1 (046d:c222 = 18 G-Tasten & LCD) ---
 KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="c222", MODE="0666", TAG+="uaccess"
 SUBSYSTEM=="usb", ATTR{idVendor}=="046d", ATTR{idProduct}=="c222", MODE="0666", TAG+="uaccess"
 KERNEL=="event*", SUBSYSTEM=="input", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="c222", MODE="0666", TAG+="uaccess"
 
-# --- G15 Status- & Hintergrund-LEDs (Kernel-Treiber hid-lg-g15) ---
+# --- Logitech G510 / G510s (046d:c22d ohne Audio, 046d:c22e mit USB-Audio = 18 G-Tasten & LCD) ---
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="c22d", MODE="0666", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="046d", ATTR{idProduct}=="c22d", MODE="0666", TAG+="uaccess"
+KERNEL=="event*", SUBSYSTEM=="input", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="c22d", MODE="0666", TAG+="uaccess"
+
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="c22e", MODE="0666", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="046d", ATTR{idProduct}=="c22e", MODE="0666", TAG+="uaccess"
+KERNEL=="event*", SUBSYSTEM=="input", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="c22e", MODE="0666", TAG+="uaccess"
+
+# --- G15 / G510 Status-, LCD- & Hintergrund-LEDs (Kernel-Treiber hid-lg-g15) ---
 ACTION=="add|change", SUBSYSTEM=="leds", KERNEL=="g15::macro_preset*|g15::macro_record|g15::lcd_backlight|g15::kbd_backlight|g15::m*", RUN+="/bin/chmod 0666 /sys/class/leds/%k/brightness"
 
 # --- Wayland (Zorin OS / GNOME): Zugriff auf /dev/uinput für Strg+V-Texteinfügung ---

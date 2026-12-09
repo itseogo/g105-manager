@@ -28,8 +28,13 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from . import PID_G15_V1_GKEYS, PID_G15_V2_GKEYS, VENDOR_ID
-from .config import ACTION_NONE, ACTION_PROGRAM, ACTION_TEXT, G_KEYS
+from . import (
+    LCD_CAPABLE_PIDS,
+    PID_G510_AUDIO,
+    PID_G510_NO_AUDIO,
+    VENDOR_ID,
+)
+from .config import ACTION_NONE, ACTION_PROGRAM, ACTION_TEXT, ALL_G_KEYS, g_keys_for_model
 from .sysstats import SystemStats, SystemStatsCollector, VolumeMonitor, read_system_volume
 
 logger = logging.getLogger(__name__)
@@ -333,28 +338,44 @@ class LcdCanvas:
 
 
 def find_g15_lcd_hidraw() -> Optional[str]:
-    """Return the /dev/hidrawX path for Logitech G15 LCD (046d:c227 or 046d:c222)."""
+    """Return the /dev/hidrawX path for Logitech G15 (c227/c222) or G510 (c22d/c22e) LCD."""
     hidraw_root = Path("/sys/class/hidraw")
     if not hidraw_root.is_dir():
         return None
+    candidates: List[Tuple[int, str]] = []
     for entry in sorted(hidraw_root.glob("hidraw*")):
         uevent_path = entry / "device" / "uevent"
         try:
             text = uevent_path.read_text(encoding="utf-8", errors="replace").upper()
         except OSError:
             continue
-        if (
-            f"{VENDOR_ID:08X}:{PID_G15_V2_GKEYS:08X}" in text
-            or f"{VENDOR_ID:08X}:{PID_G15_V1_GKEYS:08X}" in text
-        ):
-            dev_path = f"/dev/{entry.name}"
-            if os.access(dev_path, os.W_OK):
-                return dev_path
-    return None
+        matched_pid: Optional[int] = None
+        for pid in LCD_CAPABLE_PIDS:
+            if f"{VENDOR_ID:08X}:{pid:08X}" in text:
+                matched_pid = pid
+                break
+        if matched_pid is None:
+            continue
+
+        dev_path = f"/dev/{entry.name}"
+        if not os.access(dev_path, os.W_OK):
+            continue
+
+        # On G510 (c22d/c22e), Interface 1 (/input1) carries the 992-byte LCD report 0x03
+        if matched_pid in (PID_G510_NO_AUDIO, PID_G510_AUDIO):
+            priority = 0 if "/INPUT1" in text else 2
+        else:
+            priority = 0
+        candidates.append((priority, dev_path))
+
+    if not candidates:
+        return None
+    candidates.sort()
+    return candidates[0][1]
 
 
 def get_g15_backlight(kind: str) -> Optional[Tuple[int, int]]:
-    """Read (current, max) brightness for 'lcd' or 'kbd' backlight."""
+    """Read (current, max) brightness for 'lcd' or 'kbd' backlight (G15 & G510)."""
     led_dir = Path("/sys/class/leds") / (
         "g15::lcd_backlight" if kind == "lcd" else "g15::kbd_backlight"
     )
@@ -369,16 +390,22 @@ def get_g15_backlight(kind: str) -> Optional[Tuple[int, int]]:
 
 
 def set_g15_backlight(kind: str, level: int) -> bool:
-    """Set 'lcd' or 'kbd' backlight brightness (0..2)."""
-    led_file = (
-        Path("/sys/class/leds")
-        / ("g15::lcd_backlight" if kind == "lcd" else "g15::kbd_backlight")
-        / "brightness"
+    """Set 'lcd' or 'kbd' backlight level (0=Aus, 1=Mittel, 2=Hell; auto-scaled to max_brightness)."""
+    led_dir = Path("/sys/class/leds") / (
+        "g15::lcd_backlight" if kind == "lcd" else "g15::kbd_backlight"
     )
+    led_file = led_dir / "brightness"
     if not led_file.is_file():
         return False
     try:
-        led_file.write_text(str(max(0, min(2, int(level)))), encoding="utf-8")
+        max_b = 2
+        try:
+            max_b = max(1, int((led_dir / "max_brightness").read_text(encoding="utf-8").strip()))
+        except (OSError, ValueError):
+            pass
+        lvl = max(0, min(2, int(level)))
+        raw_val = 0 if lvl == 0 else (max_b if lvl == 2 else max(1, max_b // 2))
+        led_file.write_text(str(raw_val), encoding="utf-8")
         return True
     except OSError as exc:
         logger.debug("Cannot set %s backlight: %s", kind, exc)
@@ -768,12 +795,23 @@ class G15LcdController:
 
     def _draw_profile_page(self, c: LcdCanvas, cfg: Dict[str, Any]) -> None:
         prof = cfg.get("active_profile", "M1")
+        model = cfg.get("keyboard_model", "auto")
+        model_keys = g_keys_for_model(model)
         c.fill_rect(0, 0, LCD_WIDTH, 10, True)
         c.draw_text(3, 1, f"PROFIL {prof}", scale=1, on=False)
         c.draw_text(LCD_WIDTH - 3, 1, time.strftime("%H:%M"), scale=1, on=False, align="right")
 
         bindings = cfg.get("profiles", {}).get(prof, {})
-        for idx, g_key in enumerate(G_KEYS):
+        # For 18-key keyboards (G510/G15 v1), prioritize configured keys so up to 6 fit cleanly
+        if len(model_keys) > 6:
+            configured = [
+                k for k in model_keys if bindings.get(k, {}).get("type", ACTION_NONE) != ACTION_NONE
+            ]
+            display_keys = (configured + [k for k in model_keys if k not in configured])[:6]
+        else:
+            display_keys = list(model_keys)
+
+        for idx, g_key in enumerate(display_keys):
             col = 0 if idx < 3 else 1
             row = idx % 3
             x = 2 + col * 80

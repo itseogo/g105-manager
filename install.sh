@@ -88,9 +88,9 @@ EOF
 cat > "${DESKTOP_FILE}" <<EOF
 [Desktop Entry]
 Type=Application
-Name=Logitech G105 / G15 Manager
-Comment=Makro-Tasten (G1–G6) und Profile (M1–M3) für Logitech G105 & G15 konfigurieren
-Keywords=Logitech;G105;G15;Makro;Tastatur;Profile;
+Name=Logitech G105 / G15 / G510 Manager
+Comment=Makro-Tasten (G1–G18), Profile (M1–M3) und LCD-Display für Logitech G105, G15 & G510
+Keywords=Logitech;G105;G15;G510;Makro;Tastatur;Profile;LCD;
 Exec=${APP_EXEC}
 Icon=${APP_ICON_PATH}
 Terminal=false
@@ -140,14 +140,14 @@ fi
 
 # 5. Hardware-Prüfung
 echo
-echo "[5/5] Prüfe Logitech G105 / G15 Verbindung ..."
-if lsusb | grep -qiE "046d:(c248|c227|c226|c222)"; then
-    lsusb | grep -iE "046d:(c248|c227|c226|c222)"
+echo "[5/5] Prüfe Logitech G105 / G15 / G510 Verbindung ..."
+if lsusb | grep -qiE "046d:(c248|c227|c226|c222|c22d|c22e)"; then
+    lsusb | grep -iE "046d:(c248|c227|c226|c222|c22d|c22e)"
     python3 "${APP_EXEC}" --probe || true
     echo
     echo "Hinweis: Falls die Rechte noch nicht greifen, die Tastatur einmal kurz ab- und wieder anstecken."
 else
-    echo "Keine Logitech G105 (046d:c248) oder G15 (046d:c227) angeschlossen."
+    echo "Keine Logitech G105 (046d:c248), G15 (046d:c227) oder G510 (046d:c22d/c22e) angeschlossen."
     echo "Sobald du die Tastatur ansteckst, wird sie automatisch erkannt."
 fi
 

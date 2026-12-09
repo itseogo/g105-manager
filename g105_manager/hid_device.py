@@ -34,10 +34,13 @@ from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
 from . import (
+    EVDEV_LG_G15_PIDS,
     PID_G105,
     PID_G15_V1_GKEYS,
     PID_G15_V2_GKEYS,
     PID_G15_V2_KBD,
+    PID_G510_AUDIO,
+    PID_G510_NO_AUDIO,
     SUPPORTED_GKEY_PIDS,
     VENDOR_ID,
 )
@@ -75,15 +78,10 @@ M_LED_MASKS = {
     "M3": 0x40,
 }
 
-# Linux input-event-codes.h constants emitted by kernel `hid-lg-g15`
+# Linux input-event-codes.h constants emitted by kernel `hid-lg-g15` (G15 v1/v2 & G510)
 EV_KEY = 0x01
 EVDEV_KEY_MAP = {
-    0x290: ("G", "G1"),      # KEY_MACRO1
-    0x291: ("G", "G2"),      # KEY_MACRO2
-    0x292: ("G", "G3"),      # KEY_MACRO3
-    0x293: ("G", "G4"),      # KEY_MACRO4
-    0x294: ("G", "G5"),      # KEY_MACRO5
-    0x295: ("G", "G6"),      # KEY_MACRO6
+    **{0x290 + i: ("G", f"G{i + 1}") for i in range(18)},  # KEY_MACRO1..KEY_MACRO18
     0x2B3: ("M", "M1"),      # KEY_MACRO_PRESET1
     0x2B4: ("M", "M2"),      # KEY_MACRO_PRESET2
     0x2B5: ("M", "M3"),      # KEY_MACRO_PRESET3
@@ -132,11 +130,16 @@ class G105InterfaceInfo:
 
     @property
     def is_gkey_interface(self) -> bool:
-        """True if this interface delivers G1–G6 and M1–M3 keys."""
+        """True if this interface delivers G-keys and M1–M3 keys."""
         if self.product_id == PID_G15_V2_KBD:
             return False
+        if self.source == "evdev" and self.product_id in EVDEV_LG_G15_PIDS:
+            return True
         if self.product_id in (PID_G15_V2_GKEYS, PID_G15_V1_GKEYS):
             return True
+        if self.product_id in (PID_G510_NO_AUDIO, PID_G510_AUDIO):
+            # G510 Interface 0 = standard keyboard, Interface 1 = G-keys + LCD
+            return self.interface_number == 1 or self.hid_phys.endswith("/input1")
         if self.usage_page == 0xFF00:
             return True
         if self.interface_number == 1:
@@ -217,12 +220,20 @@ def _discover_evdev_g15_interfaces() -> List[G105InterfaceInfo]:
             pid = int(product_hex, 16)
         except ValueError:
             continue
-        if pid not in (PID_G15_V2_GKEYS, PID_G15_V1_GKEYS):
+        if pid not in EVDEV_LG_G15_PIDS:
             continue
 
         dev_path = f"/dev/input/{entry.name}"
-        name = _read_text(dev_dir / "name") or SUPPORTED_GKEY_PIDS.get(pid, "Logitech G15")
+        name = _read_text(dev_dir / "name") or SUPPORTED_GKEY_PIDS.get(pid, "Logitech G-Series")
         phys = _read_text(dev_dir / "phys")
+        # On G510 (c22d/c22e), standard keyboard & consumer control share the same PID:
+        # only select the dedicated `hid-lg-g15` Gaming Keys evdev device!
+        if pid in (PID_G510_NO_AUDIO, PID_G510_AUDIO):
+            lower_name = name.lower()
+            if "gaming keys" not in lower_name and "g15" not in lower_name and "g510" not in lower_name:
+                continue
+            if "consumer control" in lower_name:
+                continue
         results.append(
             G105InterfaceInfo(
                 dev_path=dev_path,
@@ -490,7 +501,8 @@ class G105HidConnection:
                     "Geräte → USB bitte auch „Logitech G15 Gamepanel LCD (046d:c227)“ durchreichen."
                 )
             raise FileNotFoundError(
-                "Keine Logitech G105 (046d:c248) oder G15 (046d:c227) gefunden."
+                "Keine Logitech G105 (046d:c248), G15 (046d:c227/c222) "
+                "oder G510 (046d:c22d/c22e) gefunden."
             )
 
         last_error: Optional[Exception] = None
@@ -611,8 +623,8 @@ class G105HidConnection:
         return self.send_feature_report(report)
 
     def set_profile_led(self, profile: str) -> bool:
-        """Update the M1/M2/M3 indicator LED on G105 (HID feature) or G15 (sysfs LEDs)."""
-        if self.product_id in (PID_G15_V2_GKEYS, PID_G15_V1_GKEYS):
+        """Update the M1/M2/M3 indicator LED on G105 (HID feature) or G15/G510 (sysfs LEDs)."""
+        if self.product_id in EVDEV_LG_G15_PIDS:
             return self._set_g15_sysfs_led(profile)
 
         mask = M_LED_MASKS.get(profile)
@@ -692,7 +704,12 @@ class G105BackgroundListener:
         self._conn_lock = threading.Lock()
         self._conn = G105HidConnection()
         self._parser = G105ReportParser()
+        self._detected_pid: Optional[int] = None
         self._thread: Optional[threading.Thread] = None
+
+    @property
+    def detected_pid(self) -> Optional[int]:
+        return self._detected_pid
 
     @property
     def is_paused(self) -> bool:
@@ -754,17 +771,21 @@ class G105BackgroundListener:
                         and self._get_active_profile
                     ):
                         self._conn.set_profile_led(self._get_active_profile())
+                self._detected_pid = info.product_id
                 self._parser = G105ReportParser(product_id=info.product_id)
                 emit_status(True, f"Verbunden: {label}")
             except PermissionError as exc:
+                self._detected_pid = None
                 emit_status(False, str(exc))
                 self._stop_event.wait(self._reconnect_interval_s)
                 continue
             except FileNotFoundError as exc:
+                self._detected_pid = None
                 emit_status(False, str(exc))
                 self._stop_event.wait(self._reconnect_interval_s)
                 continue
             except Exception as exc:
+                self._detected_pid = None
                 emit_status(False, f"Verbindungsfehler: {exc}")
                 self._stop_event.wait(self._reconnect_interval_s)
                 continue
