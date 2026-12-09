@@ -622,6 +622,33 @@ class TestMacroRecorder(unittest.TestCase):
         finally:
             ctrl.shutdown()
 
+    def test_mr_no_evdev_permission_flashes_and_exits(self) -> None:
+        messages: list[str] = []
+        ctrl = MacroRecordController(
+            set_mr_led=lambda on: None,
+            on_state_changed=lambda st, gk, msg: messages.append(msg),
+            on_macro_recorded=lambda gk, evs: None,
+        )
+        try:
+            ctrl.handle_mr_pressed()
+            self.assertEqual(ctrl.state, MR_STATE_ARMED)
+            with mock.patch.object(ctrl._recorder, "start", return_value=0):
+                self.assertTrue(ctrl.handle_g_key_in_mr_mode("G1"))
+            self.assertEqual(ctrl.state, MR_STATE_IDLE)
+            self.assertTrue(any(m.startswith("FEHLER:") for m in messages))
+        finally:
+            ctrl.shutdown()
+
+    def test_udev_rule_priority_before_73_seat_late(self) -> None:
+        repo_root = Path(__file__).resolve().parent.parent
+        rule_70 = repo_root / "udev" / "70-logitech-g105.rules"
+        rule_99 = repo_root / "udev" / "99-logitech-g105.rules"
+        self.assertTrue(rule_70.is_file())
+        self.assertFalse(rule_99.exists())
+        text = rule_70.read_text(encoding="utf-8")
+        self.assertIn('TAG+="uaccess"', text)
+        self.assertIn("c248", text)
+
     def test_macro_playback_and_config_roundtrip(self) -> None:
         events = [
             {"code": 29, "down": True, "delay_ms": 0},

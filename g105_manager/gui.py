@@ -122,6 +122,7 @@ from .macro_recorder import (
     MR_STATE_RECORDING,
     MacroRecordController,
     format_macro_summary,
+    list_standard_keyboard_evdevs_status,
 )
 from .g15_lcd import (
     LCD_HEIGHT,
@@ -339,6 +340,17 @@ class HidDiagnosticsDialog(QDialog):
                 lines.append(
                     "Bitte per `lsusb` prüfen, ob das zweite USB-Gerät 046d:c227 am System erkannt wird."
                 )
+
+        lines.append("")
+        lines.append("MR-Makro-Aufnahme (Standard-Tastatur /dev/input/event*):")
+        kbd_evdevs = list_standard_keyboard_evdevs_status()
+        if not kbd_evdevs:
+            lines.append("• Keine Standard-Tastatur unter /sys/class/input/event* erkannt.")
+        else:
+            for dev_path, dev_name, readable in kbd_evdevs:
+                st = "Lesen OK (MR-Aufnahme bereit)" if readable else "KEIN LESEZUGRIFF (70-logitech-g105.rules prüfen)"
+                lines.append(f"• {dev_path} | {dev_name} | {st}")
+
         self.env_text.setPlainText("\n".join(lines))
 
     def append_packet(self, packet: bytes) -> None:
@@ -2168,6 +2180,8 @@ class G105MainWindow(QMainWindow):
 
     def _on_mr_state_changed(self, state: str, g_key: str, message: str) -> None:
         self.feedback_lbl.setText(message)
+        if message.startswith("FEHLER:"):
+            self._notify("MR-Makro-Aufnahme nicht möglich", message, is_error=True)
         prof = self.cfg.active_profile
         if state == MR_STATE_ARMED:
             self.lcd_controller.set_mr_overlay(

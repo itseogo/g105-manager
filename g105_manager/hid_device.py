@@ -551,7 +551,7 @@ class G105HidConnection:
         if isinstance(last_error, PermissionError):
             raise PermissionError(
                 f"Keine Zugriffsrechte für {first_path}. "
-                "Bitte udev-Regel (/etc/udev/rules.d/99-logitech-g105.rules) "
+                "Bitte udev-Regel (/lib/udev/rules.d/70-logitech-g105.rules) "
                 "via ./install.sh installieren und Tastatur neu anstecken."
             ) from last_error
 

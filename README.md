@@ -44,8 +44,8 @@ Optimized for **Zorin OS, Ubuntu, Linux Mint, Debian** and other Linux desktops 
 ### Installation (Zorin OS / Ubuntu / Linux Mint / Debian)
 
 #### Option 1 – Easiest: Prebuilt `.deb` Package (no `git`, no build tools required)
-1. Download **`g105-manager_1.3.0_all.deb`** (~65 KB) from the [GitHub Releases](https://github.com/itseogo/g105-manager/releases/latest) page.
-2. **Double-click** the `.deb` file to install via Software Center *(or run `sudo apt install ./g105-manager_1.3.0_all.deb` in a terminal)*.
+1. Download **`g105-manager_1.3.1_all.deb`** (~65 KB) from the [GitHub Releases](https://github.com/itseogo/g105-manager/releases/latest) page.
+2. **Double-click** the `.deb` file to install via Software Center *(or run `sudo apt install ./g105-manager_1.3.1_all.deb` in a terminal)*.
 3. Done! `udev` rules, permissions, and the application menu entry are configured automatically. You can enable **Autostart** directly inside the app under *Settings*.
 
 #### Option 2 – From Git Repository
@@ -121,8 +121,8 @@ Optimiert für **Zorin OS, Ubuntu, Linux Mint, Debian** und weitere Linux-Deskto
 ### Installation auf Zorin OS / Ubuntu / Linux Mint / Debian
 
 #### Option 1 – Am einfachsten: Fertiges `.deb`-Paket (kein `git`, keine Zusatz-Tools nötig!)
-1. Auf der [GitHub-Releases-Seite](https://github.com/itseogo/g105-manager/releases/latest) die Datei **`g105-manager_1.3.0_all.deb`** (~65 KB) herunterladen.
-2. **Doppelklick** auf die `.deb`-Datei im Dateimanager → **Installieren** *(oder im Terminal: `sudo apt install ./g105-manager_1.3.0_all.deb`)*.
+1. Auf der [GitHub-Releases-Seite](https://github.com/itseogo/g105-manager/releases/latest) die Datei **`g105-manager_1.3.1_all.deb`** (~65 KB) herunterladen.
+2. **Doppelklick** auf die `.deb`-Datei im Dateimanager → **Installieren** *(oder im Terminal: `sudo apt install ./g105-manager_1.3.1_all.deb`)*.
 3. Fertig! Die `udev`-Regeln, Rechte und der Startmenü-Eintrag werden vollautomatisch eingerichtet. Den **Autostart** kannst du anschließend direkt in der App unter *Einstellungen* per Häkchen aktivieren.
 
 #### Option 2 – Direkt aus dem Git-Repository
@@ -158,7 +158,7 @@ Deinstallation (bei `.deb`: `sudo apt remove g105-manager`, bei `install.sh`):
 rm -f ~/.local/share/applications/g105-manager.desktop \
       ~/.config/autostart/g105-manager.desktop \
       ~/.local/share/icons/hicolor/scalable/apps/g105-manager.svg
-sudo rm -f /etc/udev/rules.d/99-logitech-g105.rules
+sudo rm -f /etc/udev/rules.d/70-logitech-g105.rules /etc/udev/rules.d/99-logitech-g105.rules
 sudo udevadm control --reload-rules
 # Optional Konfiguration löschen:
 rm -rf ~/.config/g105-manager

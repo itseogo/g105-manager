@@ -205,16 +205,13 @@ def format_macro_summary(events: List[Dict[str, Any]], max_steps: int = 10) -> s
     return " → ".join(steps)
 
 
-def discover_standard_keyboard_evdevs() -> List[str]:
-    """Find readable /dev/input/event* devices for standard keyboards.
-
-    Excludes our own virtual uinput keyboard and macro-only 'Gaming Keys' nodes.
-    """
+def list_standard_keyboard_evdevs_status() -> List[Tuple[str, str, bool]]:
+    """Return (dev_path, device_name, readable) for all standard keyboard evdev nodes."""
     input_root = Path("/sys/class/input")
     if not input_root.is_dir():
         return []
 
-    found: List[Tuple[int, str]] = []
+    found: List[Tuple[int, str, str, bool]] = []
     for entry in sorted(input_root.glob("event*")):
         dev_dir = entry / "device"
         try:
@@ -226,10 +223,10 @@ def discover_standard_keyboard_evdevs() -> List[str]:
             continue
         if "gaming keys" in lower_name or "lcd keypad" in lower_name:
             continue
-        if "mouse" in lower_name or "power button" in lower_name or "sleep button" in lower_name or "video bus" in lower_name:
+        if "power button" in lower_name or "sleep button" in lower_name or "video bus" in lower_name:
             continue
 
-        # Check key capability bitmask: standard keyboards support EV_KEY and letter keys (bits 16..50)
+        # Check key capability bitmask: standard keyboards support EV_KEY and letter keys (bits 16..35)
         try:
             key_caps = (dev_dir / "capabilities" / "key").read_text(encoding="utf-8").strip()
         except OSError:
@@ -241,24 +238,30 @@ def discover_standard_keyboard_evdevs() -> List[str]:
             low_word = int(words[-1], 16)
         except ValueError:
             continue
-        # Must advertise standard Q..M letter keys (bits 16..35)
+        # Must advertise standard Q..M letter keys (bits 16..31)
         if (low_word & 0xFFFF0000) == 0:
             continue
 
         dev_path = f"/dev/input/{entry.name}"
-        if not os.access(dev_path, os.R_OK):
-            continue
+        readable = os.access(dev_path, os.R_OK)
 
-        # Prefer Logitech physical keyboard (vendor 046d) first, but listen to all readable keyboards
         try:
             vendor = (dev_dir / "id" / "vendor").read_text(encoding="utf-8").strip().lower()
         except OSError:
             vendor = ""
         prio = 0 if vendor == "046d" else 1
-        found.append((prio, dev_path))
+        found.append((prio, dev_path, name or entry.name, readable))
 
     found.sort()
-    return [p for _, p in found]
+    return [(p, n, r) for _, p, n, r in found]
+
+
+def discover_standard_keyboard_evdevs() -> List[str]:
+    """Find readable /dev/input/event* devices for standard keyboards.
+
+    Excludes our own virtual uinput keyboard and macro-only 'Gaming Keys' nodes.
+    """
+    return [p for p, _, readable in list_standard_keyboard_evdevs_status() if readable]
 
 
 class EvdevMacroRecorder:
@@ -331,6 +334,7 @@ class EvdevMacroRecorder:
 
     def _run(self, fds: List[int]) -> None:
         last_ts: Optional[float] = None
+        seen_downs: set[int] = set()
         try:
             while not self._stop_event.is_set():
                 rlist, _, _ = select.select(fds, [], [], 0.05)
@@ -352,8 +356,10 @@ class EvdevMacroRecorder:
                             continue
 
                         with self._lock:
-                            # Ignore stray key-up at the very beginning (e.g. releasing a prior key)
-                            if not self._events and value == 0:
+                            # Ignore stray key-up for any key pressed BEFORE recording started
+                            if value == 1:
+                                seen_downs.add(int(code))
+                            elif int(code) not in seen_downs:
                                 continue
                             if len(self._events) >= self.MAX_EVENTS:
                                 continue
@@ -502,12 +508,18 @@ class MacroRecordController:
         # ARMED -> RECORDING(g_key): start blinking MR LED & start evdev recorder
         opened = self._recorder.start()
         if opened <= 0:
-            # Cannot read /dev/input/event* -> inform user clearly, stay ARMED
+            # Cannot read /dev/input/event* -> rapid warning flash, exit MR mode & inform user clearly
+            with self._lock:
+                self._state = MR_STATE_IDLE
+                self._target_g_key = None
+            threading.Thread(
+                target=self._flash_error_led, name="MrErrorFlash", daemon=True
+            ).start()
             self._emit_state(
-                MR_STATE_ARMED,
+                MR_STATE_IDLE,
                 None,
-                "Aufnahme nicht möglich: Keine Leserechte auf Tastatur (/dev/input/event*). "
-                "Bitte udev-Regel aktualisieren (./install.sh bzw. neues .deb) oder in der GUI aufnehmen.",
+                "FEHLER: Keine Leserechte auf Tastatur (/dev/input/event*) – "
+                "bitte udev-Regel 70-logitech-g105.rules aktualisieren (v1.3.1 .deb oder ./install.sh)!",
             )
             return True
 
@@ -554,6 +566,13 @@ class MacroRecordController:
             self._safe_set_led(led_on)
             led_on = not led_on
             self._blink_stop.wait(self.BLINK_INTERVAL_S)
+
+    def _flash_error_led(self) -> None:
+        for state in (False, True, False, True, False, True, False):
+            if self._state != MR_STATE_IDLE:
+                return
+            self._safe_set_led(state)
+            time.sleep(0.08)
 
     def _safe_set_led(self, mr_on: bool) -> None:
         try:

@@ -26,6 +26,7 @@ from .hid_device import (
     has_g15_keyboard_without_gkeys,
     parse_evdev_event_full,
 )
+from .macro_recorder import list_standard_keyboard_evdevs_status
 
 def single_instance_key() -> str:
     """Return a per-user QLocalServer key so multiple Linux users stay isolated."""
@@ -80,6 +81,12 @@ def run_probe() -> int:
         )
         return 1
 
+    print("-" * 78)
+    print("MR-Live-Makro-Aufnahme (Standard-Tastatur /dev/input/event*):")
+    for dev_path, dev_name, readable in list_standard_keyboard_evdevs_status():
+        st = "Lesen OK (MR bereit)" if readable else "KEIN ZUGRIFF (70-logitech-g105.rules prüfen)"
+        print(f"  {dev_path} | {dev_name} | {st}")
+
     return 0 if has_gkey_target else 1
 
 
@@ -125,7 +132,11 @@ def run_debug_hid() -> int:
     return 0
 
 
-def run_gui(minimized: bool = False, config_path: Path | None = None) -> int:
+def run_gui(
+    minimized: bool = False,
+    config_path: Path | None = None,
+    restart: bool = False,
+) -> int:
     """Start the PyQt6/PyQt5 GUI + System Tray + background HID listener."""
     from .gui import G105MainWindow
     from .qt_compat import (
@@ -147,12 +158,25 @@ def run_gui(minimized: bool = False, config_path: Path | None = None) -> int:
     socket = QLocalSocket()
     socket.connectToServer(socket_key)
     if socket.waitForConnected(250):
-        socket.write(b"SHOW")
-        socket.flush()
-        socket.waitForBytesWritten(250)
-        socket.disconnectFromServer()
-        print("Logitech G105 Manager läuft bereits – bestehendes Fenster wird geöffnet.")
-        return 0
+        if restart:
+            socket.write(b"QUIT")
+            socket.flush()
+            socket.waitForBytesWritten(250)
+            socket.disconnectFromServer()
+            for _ in range(15):
+                time.sleep(0.1)
+                probe_sock = QLocalSocket()
+                probe_sock.connectToServer(socket_key)
+                if not probe_sock.waitForConnected(100):
+                    break
+                probe_sock.disconnectFromServer()
+        else:
+            socket.write(b"SHOW")
+            socket.flush()
+            socket.waitForBytesWritten(250)
+            socket.disconnectFromServer()
+            print("Logitech G105 Manager läuft bereits – bestehendes Fenster wird geöffnet.")
+            return 0
 
     QLocalServer.removeServer(socket_key)
     server = QLocalServer()
@@ -164,11 +188,15 @@ def run_gui(minimized: bool = False, config_path: Path | None = None) -> int:
 
     def _on_second_instance() -> None:
         conn = server.nextPendingConnection()
+        cmd = b"SHOW"
         if conn is not None:
             conn.waitForReadyRead(200)
-            conn.readAll()
+            cmd = bytes(conn.readAll()).strip() or b"SHOW"
             conn.close()
-        window.show_and_raise()
+        if cmd == b"QUIT":
+            window.quit_application()
+        else:
+            window.show_and_raise()
 
     server.newConnection.connect(_on_second_instance)
 
@@ -195,6 +223,11 @@ def main(argv: list[str] | None = None) -> int:
         "--minimized",
         action="store_true",
         help="Direkt minimiert im System-Tray starten (für Autostart)",
+    )
+    parser.add_argument(
+        "--restart",
+        action="store_true",
+        help="Laufende Hintergrund-Instanz sauber beenden und neu starten (z. B. nach Update)",
     )
     parser.add_argument(
         "--probe",
@@ -226,7 +259,11 @@ def main(argv: list[str] | None = None) -> int:
         return run_probe()
     if args.debug_hid:
         return run_debug_hid()
-    return run_gui(minimized=args.minimized, config_path=args.config)
+    return run_gui(
+        minimized=args.minimized,
+        config_path=args.config,
+        restart=args.restart,
+    )
 
 
 if __name__ == "__main__":

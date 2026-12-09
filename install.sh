@@ -3,8 +3,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-UDEV_SRC="${SCRIPT_DIR}/udev/99-logitech-g105.rules"
-UDEV_DEST="/etc/udev/rules.d/99-logitech-g105.rules"
+UDEV_SRC="${SCRIPT_DIR}/udev/70-logitech-g105.rules"
+UDEV_DEST="/etc/udev/rules.d/70-logitech-g105.rules"
 APP_EXEC="${SCRIPT_DIR}/g105-manager.py"
 APP_ICON_DIR="${HOME}/.local/share/icons/hicolor/scalable/apps"
 APP_ICON_PATH="${APP_ICON_DIR}/g105-manager.svg"
@@ -65,9 +65,11 @@ if [[ ! -f "${UDEV_SRC}" ]]; then
     exit 1
 fi
 
+sudo rm -f /etc/udev/rules.d/99-logitech-g105.rules /lib/udev/rules.d/99-logitech-g105.rules
 sudo install -m 0644 "${UDEV_SRC}" "${UDEV_DEST}"
 sudo udevadm control --reload-rules
-sudo udevadm trigger --subsystem-match=hidraw --subsystem-match=usb --subsystem-match=input --subsystem-match=leds --subsystem-match=misc || true
+sudo udevadm trigger --action=change --subsystem-match=hidraw --subsystem-match=usb --subsystem-match=input --subsystem-match=leds --subsystem-match=misc || true
+sudo udevadm settle --timeout=3 || true
 echo "udev-Regel installiert und neu geladen."
 
 # 3. Ausführbarkeit & Icon einrichten

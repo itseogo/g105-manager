@@ -35,9 +35,9 @@ if __name__ == "__main__":
 EOF
 chmod 0755 "${BUILD_ROOT}/usr/bin/${PKG_NAME}"
 
-# 3. udev-Regel für G105, G15, G510, LEDs und uinput
-cp "${SCRIPT_DIR}/udev/99-logitech-g105.rules" "${BUILD_ROOT}/lib/udev/rules.d/99-logitech-g105.rules"
-chmod 0644 "${BUILD_ROOT}/lib/udev/rules.d/99-logitech-g105.rules"
+# 3. udev-Regel (< 73-seat-late.rules, damit TAG+="uaccess" greift!)
+cp "${SCRIPT_DIR}/udev/70-logitech-g105.rules" "${BUILD_ROOT}/lib/udev/rules.d/70-logitech-g105.rules"
+chmod 0644 "${BUILD_ROOT}/lib/udev/rules.d/70-logitech-g105.rules"
 
 # 4. Icon & Zorin/GNOME/KDE Menü-Eintrag
 cat > "${BUILD_ROOT}/usr/share/icons/hicolor/scalable/apps/${PKG_NAME}.svg" <<'EOF'
@@ -91,13 +91,15 @@ Description: Logitech G105, G15 & G510 Macro, Profile and LCD Manager
  synchronized live volume bar overlay, and profile import/export.
 EOF
 
-# 6. DEBIAN/postinst & postrm (udev-Regeln & Menü-Cache automatisch aktualisieren)
+# 6. DEBIAN/postinst & postrm (alte 99-Regeln aufräumen, udev-Regeln & Menü-Cache automatisch aktualisieren)
 cat > "${BUILD_ROOT}/DEBIAN/postinst" <<'EOF'
 #!/bin/sh
 set -e
+rm -f /etc/udev/rules.d/99-logitech-g105.rules /lib/udev/rules.d/99-logitech-g105.rules || true
 if command -v udevadm >/dev/null 2>&1; then
     udevadm control --reload-rules || true
-    udevadm trigger --subsystem-match=hidraw --subsystem-match=usb --subsystem-match=input --subsystem-match=leds --subsystem-match=misc || true
+    udevadm trigger --action=change --subsystem-match=hidraw --subsystem-match=usb --subsystem-match=input --subsystem-match=leds --subsystem-match=misc || true
+    udevadm settle --timeout=3 || true
 fi
 if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database /usr/share/applications >/dev/null 2>&1 || true
