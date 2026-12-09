@@ -607,17 +607,24 @@ class G105HidConnection:
 
     @staticmethod
     def _set_g15_sysfs_led(profile: str) -> bool:
-        """Set G15 M1/M2/M3 LEDs via /sys/class/leds/g15::m{1,2,3}/brightness."""
+        """Set G15 M1/M2/M3 LEDs via /sys/class/leds/g15::macro_preset{1,2,3}/brightness."""
         leds_root = Path("/sys/class/leds")
+        led_candidates = {
+            "M1": ("g15::macro_preset1", "g15::m1"),
+            "M2": ("g15::macro_preset2", "g15::m2"),
+            "M3": ("g15::macro_preset3", "g15::m3"),
+        }
         any_ok = False
-        for prof in ("M1", "M2", "M3"):
-            led_file = leds_root / f"g15::{prof.lower()}" / "brightness"
-            if led_file.is_file():
-                try:
-                    led_file.write_text("1" if prof == profile else "0", encoding="utf-8")
-                    any_ok = True
-                except OSError as exc:
-                    logger.debug("Cannot write %s: %s", led_file, exc)
+        for prof, names in led_candidates.items():
+            for led_name in names:
+                led_file = leds_root / led_name / "brightness"
+                if led_file.is_file():
+                    try:
+                        led_file.write_text("1" if prof == profile else "0", encoding="utf-8")
+                        any_ok = True
+                    except OSError as exc:
+                        logger.debug("Cannot write %s: %s", led_file, exc)
+                    break
         return any_ok
 
     def close(self) -> None:

@@ -59,6 +59,6 @@ Das Skript:
 Die G15 Refresh besitzt einen internen USB-Hub mit **zwei getrennten USB-Geräten**:
 - **`046d:c226`** (*G15 Refresh Keyboard*): normale Tastatur + Medientasten.
 - **`046d:c227`** (*G15 Gamepanel LCD*): **G1–G6, M1–M3, MR, LCD und M-LEDs**.
-  - Unter Linux (Kernel ≥ 5.5) übernimmt der Kernel-Treiber `hid-lg-g15` automatisch das Gerät und stellt `/dev/input/eventX` (`KEY_MACRO1`–`KEY_MACRO6`, `KEY_MACRO_PRESET1`–`3`) sowie `/sys/class/leds/g15::m{1,2,3}/brightness` bereit.
+  - Unter Linux (Kernel ≥ 5.5) übernimmt der Kernel-Treiber `hid-lg-g15` automatisch das Gerät und stellt `/dev/input/eventX` (`KEY_MACRO1`–`KEY_MACRO6`, `KEY_MACRO_PRESET1`–`3`) sowie `/sys/class/leds/g15::macro_preset{1,2,3}/brightness` bereit.
   - Ohne `hid-lg-g15` liest das Tool alternativ direkt vom `hidraw`-Interface (`Report 0x02`).
   - **VirtualBox-Hinweis**: Beide USB-Geräte (`046d:c226` **und** `046d:c227`) müssen an die VM durchgereicht werden!
