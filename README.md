@@ -1,4 +1,4 @@
-# Logitech G105, G15 & G510 Manager for Linux
+# Logitech Keyboard G105, G15 & G510 Manager for Linux
 
 **[English](#english) | [Deutsch](#deutsch)**
 
