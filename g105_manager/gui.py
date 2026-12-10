@@ -143,6 +143,7 @@ from .hid_device import (
     discover_g105_interfaces,
     has_g15_keyboard_without_gkeys,
 )
+from .i18n import LANG_AUTO, LANGUAGE_NAMES, VALID_LANGUAGES, set_language, tr
 from .icon import build_app_icon
 from .sysstats import SystemStatsCollector, list_network_interfaces
 
@@ -239,23 +240,29 @@ class HidDiagnosticsDialog(QDialog):
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Logitech G105 / G15 / G510 – HID- & evdev-Diagnose")
+        self.setWindowTitle(tr("Logitech G105 / G15 / G510 – HID- & evdev-Diagnose"))
         self.resize(720, 500)
 
         layout = QVBoxLayout(self)
         layout.setSpacing(10)
 
         info_lbl = QLabel(
-            f"Sucht nach <b>Logitech G105</b> (<code>{VENDOR_ID:04x}:{PID_G105:04x}</code>), "
-            f"<b>G15</b> (<code>{VENDOR_ID:04x}:{PID_G15_V2_GKEYS:04x}</code>) und "
-            f"<b>G510</b> (<code>{VENDOR_ID:04x}:{PID_G510_NO_AUDIO:04x}</code>/<code>c22e</code>) "
-            "und zeigt eingehende Roh-Pakete von G1–G18 / M1–M3 in Echtzeit an."
+            tr(
+                "Sucht nach <b>Logitech G105</b> (<code>{vid:04x}:{g105:04x}</code>), "
+                "<b>G15</b> (<code>{vid:04x}:{g15:04x}</code>) und "
+                "<b>G510</b> (<code>{vid:04x}:{g510:04x}</code>/<code>c22e</code>) "
+                "und zeigt eingehende Roh-Pakete von G1–G18 / M1–M3 in Echtzeit an.",
+                vid=VENDOR_ID,
+                g105=PID_G105,
+                g15=PID_G15_V2_GKEYS,
+                g510=PID_G510_NO_AUDIO,
+            )
         )
         info_lbl.setWordWrap(True)
         layout.addWidget(info_lbl)
 
         # Environment & tools overview
-        env_box = QGroupBox("System & erkannte Schnittstellen")
+        env_box = QGroupBox(tr("System & erkannte Schnittstellen"))
         env_layout = QVBoxLayout(env_box)
         self.env_text = QPlainTextEdit()
         self.env_text.setReadOnly(True)
@@ -263,23 +270,23 @@ class HidDiagnosticsDialog(QDialog):
         self.env_text.setFont(QFont("Monospace", 9))
         env_layout.addWidget(self.env_text)
 
-        refresh_btn = QPushButton("Interfaces neu scannen")
+        refresh_btn = QPushButton(tr("Interfaces neu scannen"))
         refresh_btn.clicked.connect(self.refresh_interfaces)
         env_layout.addWidget(refresh_btn, alignment=ALIGN_LEFT)
         layout.addWidget(env_box)
 
         # Live raw packets
-        pkt_box = QGroupBox("Live-HID-Pakete (drücke G1–G6 oder M1–M3 an der Tastatur)")
+        pkt_box = QGroupBox(tr("Live-HID-Pakete (drücke G1–G6 oder M1–M3 an der Tastatur)"))
         pkt_layout = QVBoxLayout(pkt_box)
         self.pkt_log = QPlainTextEdit()
         self.pkt_log.setReadOnly(True)
         self.pkt_log.setFont(QFont("Monospace", 9))
         self.pkt_log.setPlaceholderText(
-            "Warte auf HID-Pakete (z. B. 03 01 00 für G1, 03 00 01 für M1)…"
+            tr("Warte auf HID-Pakete (z. B. 03 01 00 für G1, 03 00 01 für M1)…")
         )
         pkt_layout.addWidget(self.pkt_log)
 
-        clear_btn = QPushButton("Protokoll leeren")
+        clear_btn = QPushButton(tr("Protokoll leeren"))
         clear_btn.clicked.connect(self.pkt_log.clear)
         pkt_layout.addWidget(clear_btn, alignment=ALIGN_LEFT)
         layout.addWidget(pkt_box)
@@ -303,30 +310,34 @@ class HidDiagnosticsDialog(QDialog):
             tools.append("python3-hid=fehlt (sysfs-Fallback aktiv)")
 
         lines = [
-            f"Session: {session} | GUI: {QT_API} | Werkzeuge: {', '.join(tools)}",
+            tr("Sitzung: {session} | GUI: {qt} | Werkzeuge: {tools}", session=session, qt=QT_API, tools=", ".join(tools)),
             "",
         ]
         interfaces = discover_g105_interfaces(include_companion_kbd=True)
         if not interfaces:
             lines.append(
-                f"Keine Logitech G105 ({VENDOR_ID:04x}:{PID_G105:04x}) oder "
-                f"G15 ({VENDOR_ID:04x}:{PID_G15_V2_GKEYS:04x}) gefunden."
+                tr(
+                    "Keine Logitech G105 ({vid:04x}:{g105:04x}) oder G15 ({vid:04x}:{g15:04x}) gefunden.",
+                    vid=VENDOR_ID,
+                    g105=PID_G105,
+                    g15=PID_G15_V2_GKEYS,
+                )
             )
             lines.append(
-                "Tipp: Prüfe im Terminal mit `lsusb | grep -i 046d` ob die Tastatur erkannt wird."
+                tr("Tipp: Prüfe im Terminal mit `lsusb | grep -i 046d` ob die Tastatur erkannt wird.")
             )
         else:
             for iface in interfaces:
                 if iface.product_id == PID_G15_V2_KBD:
-                    role = "Standard-Tastatur/Medientasten (keine G-Tasten)"
+                    role = tr("Standard-Tastatur/Medientasten (keine G-Tasten)")
                 elif iface.is_gkey_interface:
-                    role = f"G-/M-Tasten (Ziel, {iface.source})"
+                    role = tr("G-/M-Tasten (Ziel, {src})", src=iface.source)
                 else:
-                    role = "Standard-Tastatur"
+                    role = tr("Standard-Tastatur")
                 perm = (
-                    "Lesen/Schreiben OK"
+                    tr("Lesen/Schreiben OK")
                     if (iface.readable and iface.writable)
-                    else ("Lesen OK" if iface.readable else "KEIN ZUGRIFF (udev-Regel nötig!)")
+                    else (tr("Lesen OK") if iface.readable else tr("KEIN ZUGRIFF (udev-Regel nötig!)"))
                 )
                 up = f"0x{iface.usage_page:04x}" if iface.usage_page is not None else "n/a"
                 lines.append(
@@ -336,21 +347,23 @@ class HidDiagnosticsDialog(QDialog):
             if has_g15_keyboard_without_gkeys():
                 lines.append("")
                 lines.append(
-                    "WICHTIG (Logitech G15 Refresh): 046d:c226 wurde erkannt, aber das "
-                    "separate USB-Gerät 046d:c227 (G15 Gamepanel LCD = G1–G6 & M1–M3) fehlt!"
+                    tr(
+                        "WICHTIG (Logitech G15 Refresh): 046d:c226 wurde erkannt, aber das "
+                        "separate USB-Gerät 046d:c227 (G15 Gamepanel LCD = G1–G6 & M1–M3) fehlt!"
+                    )
                 )
                 lines.append(
-                    "Bitte per `lsusb` prüfen, ob das zweite USB-Gerät 046d:c227 am System erkannt wird."
+                    tr("Bitte per `lsusb` prüfen, ob das zweite USB-Gerät 046d:c227 am System erkannt wird.")
                 )
 
         lines.append("")
-        lines.append("MR-Makro-Aufnahme (Standard-Tastatur /dev/input/event*):")
+        lines.append(tr("MR-Makro-Aufnahme (Standard-Tastatur /dev/input/event*):"))
         kbd_evdevs = list_standard_keyboard_evdevs_status()
         if not kbd_evdevs:
-            lines.append("• Keine Standard-Tastatur unter /sys/class/input/event* erkannt.")
+            lines.append(tr("• Keine Standard-Tastatur unter /sys/class/input/event* erkannt."))
         else:
             for dev_path, dev_name, readable in kbd_evdevs:
-                st = "Lesen OK (MR-Aufnahme bereit)" if readable else "KEIN LESEZUGRIFF (70-logitech-g105.rules prüfen)"
+                st = tr("Lesen OK (MR-Aufnahme bereit)") if readable else tr("KEIN LESEZUGRIFF (70-logitech-g105.rules prüfen)")
                 lines.append(f"• {dev_path} | {dev_name} | {st}")
 
         self.env_text.setPlainText("\n".join(lines))
@@ -366,7 +379,7 @@ class InstalledAppsDialog(QDialog):
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Installierte Anwendung auswählen")
+        self.setWindowTitle(tr("Installierte Anwendung auswählen"))
         self.resize(520, 440)
         self.selected_name: str = ""
         self.selected_command: str = ""
@@ -375,7 +388,7 @@ class InstalledAppsDialog(QDialog):
         layout.setSpacing(8)
 
         self.search_edit = QLineEdit()
-        self.search_edit.setPlaceholderText("Anwendung suchen (z. B. Firefox, Spotify, Dolphin, Kate…)")
+        self.search_edit.setPlaceholderText(tr("Anwendung suchen (z. B. Firefox, Spotify, Dolphin, Kate…)"))
         self.search_edit.textChanged.connect(self._filter_list)
         layout.addWidget(self.search_edit)
 
@@ -418,7 +431,7 @@ class GuiMacroRecordDialog(QDialog):
 
     def __init__(self, g_key: str, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
-        self.setWindowTitle(f"Tasten-Makro aufnehmen ({g_key})")
+        self.setWindowTitle(tr("Tasten-Makro aufnehmen ({key})", key=g_key))
         self.resize(480, 230)
         self.recorded_events: List[Dict[str, Any]] = []
         self._last_ts: Optional[float] = None
@@ -428,8 +441,11 @@ class GuiMacroRecordDialog(QDialog):
         layout.setSpacing(10)
 
         info = QLabel(
-            f"Drücke jetzt die gewünschte Tastenkombination oder Tastenfolge für <b>{g_key}</b>.<br>"
-            "Klicke anschließend mit der Maus auf <b>Übernehmen</b>."
+            tr(
+                "Drücke jetzt die gewünschte Tastenkombination oder Tastenfolge für <b>{key}</b>.<br>"
+                "Klicke anschließend mit der Maus auf <b>OK</b>.",
+                key=g_key,
+            )
         )
         info.setWordWrap(True)
         layout.addWidget(info)
@@ -439,12 +455,12 @@ class GuiMacroRecordDialog(QDialog):
         self.preview_box.setFocusPolicy(
             self.focusPolicy()  # keep dialog itself receiving key events
         )
-        self.preview_box.setPlaceholderText("Warte auf Tasteneingaben (z. B. Strg + C)…")
+        self.preview_box.setPlaceholderText(tr("Warte auf Tasteneingaben (z. B. Strg + C)…"))
         self.preview_box.setMaximumHeight(85)
         layout.addWidget(self.preview_box)
 
         btn_row = QHBoxLayout()
-        clear_btn = QPushButton("Zurücksetzen")
+        clear_btn = QPushButton(tr("Zurücksetzen"))
         clear_btn.clicked.connect(self._reset_events)
         btn_row.addWidget(clear_btn)
         btn_row.addStretch(1)
@@ -545,22 +561,22 @@ class GKeyCard(QFrame):
         top_row.addWidget(badge)
 
         self.label_edit = QLineEdit()
-        self.label_edit.setPlaceholderText("Optionale Bezeichnung (z. B. Terminal, Signatur…)")
+        self.label_edit.setPlaceholderText(tr("Optionale Bezeichnung (z. B. Terminal, Signatur…)"))
         self.label_edit.textChanged.connect(self._on_any_change)
         top_row.addWidget(self.label_edit, stretch=1)
 
         self.mode_combo = QComboBox()
-        self.mode_combo.addItem("Deaktiviert", ACTION_NONE)
-        self.mode_combo.addItem("Programm starten", ACTION_PROGRAM)
-        self.mode_combo.addItem("Text einfügen", ACTION_TEXT)
-        self.mode_combo.addItem("Tasten-Makro (MR)", ACTION_MACRO)
+        self.mode_combo.addItem(tr("Deaktiviert"), ACTION_NONE)
+        self.mode_combo.addItem(tr("Programm starten"), ACTION_PROGRAM)
+        self.mode_combo.addItem(tr("Text einfügen"), ACTION_TEXT)
+        self.mode_combo.addItem(tr("Tasten-Makro (MR)"), ACTION_MACRO)
         self.mode_combo.setMinimumWidth(175)
         self.mode_combo.currentIndexChanged.connect(self._on_mode_changed)
         top_row.addWidget(self.mode_combo)
 
-        self.test_btn = QPushButton("Testen")
+        self.test_btn = QPushButton(tr("Testen"))
         self.test_btn.setToolTip(
-            "Aktion testen (bei 'Text einfügen' wird 2 Sekunden gewartet, damit du in ein Zielfenster wechseln kannst)"
+            tr("Aktion testen (bei Text/Makro wird 2 Sekunden gewartet, damit du in ein Zielfenster wechseln kannst)")
         )
         self.test_btn.setMinimumWidth(78)
         self.test_btn.clicked.connect(lambda: self.test_requested.emit(self.g_key))
@@ -576,7 +592,7 @@ class GKeyCard(QFrame):
         empty_page = QWidget()
         empty_layout = QHBoxLayout(empty_page)
         empty_layout.setContentsMargins(54, 0, 0, 0)
-        hint_lbl = QLabel("Diese G-Taste ist im aktuellen Profil nicht belegt.")
+        hint_lbl = QLabel(tr("Diese G-Taste ist im aktuellen Profil nicht belegt."))
         hint_lbl.setObjectName("MutedHint")
         empty_layout.addWidget(hint_lbl)
         self.stack.addWidget(empty_page)
@@ -589,11 +605,11 @@ class GKeyCard(QFrame):
 
         preset_row = QHBoxLayout()
         preset_row.setSpacing(8)
-        preset_row.addWidget(QLabel("Vorwahl:"))
+        preset_row.addWidget(QLabel(tr("Vorwahl:")))
         self.preset_combo = QComboBox()
-        self.preset_combo.addItem("— Standard-Programm wählen oder unten eigenen Befehl eingeben —", None)
+        self.preset_combo.addItem(tr("— Standard-Programm wählen oder unten eigenen Befehl eingeben —"), None)
         for title, short_lbl, cmd in PROGRAM_PRESETS:
-            self.preset_combo.addItem(title, (short_lbl, cmd))
+            self.preset_combo.addItem(tr(title), (tr(short_lbl), cmd))
         self.preset_combo.currentIndexChanged.connect(self._on_preset_selected)
         preset_row.addWidget(self.preset_combo, stretch=1)
         prog_layout.addLayout(preset_row)
@@ -602,24 +618,26 @@ class GKeyCard(QFrame):
         cmd_row.setSpacing(8)
         self.command_edit = QLineEdit()
         self.command_edit.setPlaceholderText(
-            "Befehl oder Dateipfad, z. B. @browser, @calculator, @writer oder /pfad/skript.sh"
+            tr("Befehl oder Dateipfad, z. B. @browser, @calculator, @writer oder /pfad/skript.sh")
         )
         self.command_edit.textChanged.connect(self._on_command_text_changed)
         cmd_row.addWidget(self.command_edit, stretch=1)
 
-        pick_app_btn = QPushButton("App wählen…")
-        pick_app_btn.setToolTip("Aus allen auf diesem Linux-System installierten Programmen auswählen")
+        pick_app_btn = QPushButton(tr("App wählen…"))
+        pick_app_btn.setToolTip(tr("Aus allen auf diesem Linux-System installierten Programmen auswählen"))
         pick_app_btn.clicked.connect(self._pick_installed_app)
         cmd_row.addWidget(pick_app_btn)
 
-        browse_btn = QPushButton("Durchsuchen…")
+        browse_btn = QPushButton(tr("Durchsuchen…"))
         browse_btn.clicked.connect(self._browse_program)
         cmd_row.addWidget(browse_btn)
         prog_layout.addLayout(cmd_row)
 
         prog_hint = QLabel(
-            "Tipp: Vorwahlen (@browser, @mail, @calculator, @writer, @calc, @files, @terminal, @show-desktop) "
-            "funktionieren automatisch auf GNOME/Zorin, KDE, XFCE, Cinnamon, MATE & Flatpak."
+            tr(
+                "Tipp: Vorwahlen (@browser, @mail, @calculator, @writer, @calc, @files, @terminal, @show-desktop) "
+                "funktionieren automatisch auf GNOME/Zorin, KDE, XFCE, Cinnamon, MATE & Flatpak."
+            )
         )
         prog_hint.setWordWrap(True)
         prog_hint.setObjectName("MutedHint")
@@ -634,7 +652,7 @@ class GKeyCard(QFrame):
 
         self.text_edit = QPlainTextEdit()
         self.text_edit.setPlaceholderText(
-            "Mehrzeiliger Text inkl. Umlauten (äöüÄÖÜß) und Sonderzeichen…"
+            tr("Mehrzeiliger Text inkl. Umlauten (äöüÄÖÜß) und Sonderzeichen…")
         )
         self.text_edit.setFixedHeight(86)
         self.text_edit.textChanged.connect(self._on_any_change)
@@ -642,20 +660,20 @@ class GKeyCard(QFrame):
 
         paste_row = QHBoxLayout()
         paste_row.setSpacing(8)
-        paste_lbl = QLabel("Einfüge-Methode:")
+        paste_lbl = QLabel(tr("Einfüge-Methode:"))
         paste_row.addWidget(paste_lbl)
 
         self.paste_mode_combo = QComboBox()
         self.paste_mode_combo.addItem(
-            "Zwischenablage + Strg+V (empfohlen – Umlaute & Wayland)",
+            tr("Zwischenablage + Strg+V (empfohlen – Umlaute & Wayland)"),
             PASTE_CLIPBOARD_CTRL_V,
         )
         self.paste_mode_combo.addItem(
-            "Zwischenablage + Strg+Umschalt+V (Terminal)",
+            tr("Zwischenablage + Strg+Umschalt+V (Terminal)"),
             PASTE_CLIPBOARD_CTRL_SHIFT_V,
         )
         self.paste_mode_combo.addItem(
-            "Direkt tippen via xdotool (X11 / XWayland)",
+            tr("Direkt tippen via xdotool (X11 / XWayland)"),
             PASTE_XDOTOOL_TYPE,
         )
         self.paste_mode_combo.currentIndexChanged.connect(self._on_any_change)
@@ -675,31 +693,34 @@ class GKeyCard(QFrame):
         self.macro_summary_edit = QLineEdit()
         self.macro_summary_edit.setReadOnly(True)
         self.macro_summary_edit.setPlaceholderText(
-            "Kein Makro gespeichert – drücke MR → " + g_key + " an der Tastatur oder klicke 'Aufnehmen…'"
+            tr("Kein Makro gespeichert – drücke MR → {key} an der Tastatur oder klicke 'Aufnehmen…'", key=g_key)
         )
         macro_top.addWidget(self.macro_summary_edit, stretch=1)
 
-        rec_btn = QPushButton("Aufnehmen…")
-        rec_btn.setToolTip("Tastenkombination direkt hier im Fenster aufzeichnen")
+        rec_btn = QPushButton(tr("Aufnehmen…"))
+        rec_btn.setToolTip(tr("Tastenkombination direkt hier im Fenster aufzeichnen"))
         rec_btn.clicked.connect(self._record_macro_in_gui)
         macro_top.addWidget(rec_btn)
 
-        clr_btn = QPushButton("Leeren")
+        clr_btn = QPushButton(tr("Leeren"))
         clr_btn.clicked.connect(self._clear_macro)
         macro_top.addWidget(clr_btn)
         macro_layout.addLayout(macro_top)
 
         self.chk_macro_delays = QCheckBox(
-            "Original-Geschwindigkeit & Pausen beim Abspielen übernehmen (1:1 wie aufgenommen)"
+            tr("Original-Geschwindigkeit & Pausen beim Abspielen übernehmen (1:1 wie aufgenommen)")
         )
         self.chk_macro_delays.setChecked(True)
         self.chk_macro_delays.stateChanged.connect(self._on_macro_delays_toggled)
         macro_layout.addWidget(self.chk_macro_delays)
 
         macro_hint = QLabel(
-            f"Hardware-Aufnahme: <b>MR</b> drücken (LED an) → <b>{g_key}</b> drücken (MR blinkt) → "
-            "Tasten tippen → <b>MR</b> drücken (gespeichert, LED wieder dauerhaft an für nächste G-Taste; "
-            "nochmal <b>MR</b> beendet den Aufnahmemodus)."
+            tr(
+                "Hardware-Aufnahme: <b>MR</b> drücken (LED an) → <b>{key}</b> drücken (MR blinkt) → "
+                "Tasten tippen → <b>MR</b> drücken (gespeichert, LED wieder dauerhaft an für nächste G-Taste; "
+                "nochmal <b>MR</b> beendet den Aufnahmemodus).",
+                key=g_key,
+            )
         )
         macro_hint.setWordWrap(True)
         macro_hint.setObjectName("MutedHint")
@@ -724,9 +745,9 @@ class GKeyCard(QFrame):
     def _browse_program(self) -> None:
         file_path, _ = QFileDialog.getOpenFileName(
             self,
-            f"Programm oder Skript für {self.g_key} auswählen",
+            tr("Programm oder Skript für {key} auswählen", key=self.g_key),
             "/usr/bin",
-            "Alle Dateien (*)",
+            tr("Alle Dateien (*)"),
         )
         if file_path:
             self.command_edit.setText(file_path)
@@ -804,10 +825,12 @@ class GKeyCard(QFrame):
             if use_delays and dur_ms >= 200:
                 dur_txt = f"{dur_ms / 1000.0:.1f}".replace(".", ",")
                 self.macro_summary_edit.setText(
-                    f"{summary}   [{press_count} Tasten · {dur_txt} s]"
+                    tr("{summary}   [{count} Tasten · {dur} s]", summary=summary, count=press_count, dur=dur_txt)
                 )
             else:
-                self.macro_summary_edit.setText(f"{summary}   [{press_count} Tasten]")
+                self.macro_summary_edit.setText(
+                    tr("{summary}   [{count} Tasten]", summary=summary, count=press_count)
+                )
         else:
             self.macro_summary_edit.clear()
 
@@ -874,8 +897,9 @@ class G105MainWindow(QMainWindow):
     def __init__(self, config_manager: ConfigManager) -> None:
         super().__init__()
         self.cfg = config_manager
+        set_language(str(self.cfg.settings.get("language", LANG_AUTO)))
         self._connected = False
-        self._status_text = "Suche nach Logitech G105 / G15 / G510…"
+        self._status_text = tr("Suche nach Logitech G105 / G15 / G510…")
         self._diag_dialog: Optional[HidDiagnosticsDialog] = None
         self._is_quitting = False
         self._dirty = False
@@ -1065,13 +1089,13 @@ class G105MainWindow(QMainWindow):
         header_layout.addLayout(title_col, stretch=1)
 
         # Keyboard model selector (saved in config.json)
-        model_lbl = QLabel("Tastatur:")
+        model_lbl = QLabel(tr("Tastatur:"))
         model_lbl.setStyleSheet("font-weight: 600;")
         header_layout.addWidget(model_lbl)
 
         self.model_combo = QComboBox()
         self.model_combo.setToolTip(
-            "Wähle dein Tastatur-Modell (6 G-Tasten bei G105/G15 v2 oder 18 G-Tasten bei G510/G15 v1)"
+            tr("Wähle dein Tastatur-Modell (6 G-Tasten bei G105/G15 v2 oder 18 G-Tasten bei G510/G15 v1)")
         )
         for m_id in VALID_MODELS:
             self.model_combo.addItem(str(MODEL_SPECS[m_id]["short"]), m_id)
@@ -1080,7 +1104,7 @@ class G105MainWindow(QMainWindow):
         header_layout.addWidget(self.model_combo)
 
         # Profile selector (M1 / M2 / M3)
-        prof_label = QLabel("Profil:")
+        prof_label = QLabel(tr("Profil:"))
         prof_label.setStyleSheet("font-weight: 600;")
         header_layout.addWidget(prof_label)
 
@@ -1096,8 +1120,8 @@ class G105MainWindow(QMainWindow):
             self.profile_buttons[prof] = btn
             header_layout.addWidget(btn)
 
-        diag_btn = QPushButton("HID-Diagnose")
-        diag_btn.setToolTip("Erkannte hidraw-Interfaces & Live-HID-Pakete anzeigen")
+        diag_btn = QPushButton(tr("HID-Diagnose"))
+        diag_btn.setToolTip(tr("Erkannte hidraw-Interfaces & Live-HID-Pakete anzeigen"))
         diag_btn.clicked.connect(self._open_diagnostics)
         header_layout.addWidget(diag_btn)
 
@@ -1129,7 +1153,7 @@ class G105MainWindow(QMainWindow):
         self.bank_btn_group.setExclusive(True)
         self.bank_buttons: Dict[str, QPushButton] = {}
         for bank_id, bank_label in (
-            ("all", "Alle (G1–G18)"),
+            ("all", tr("Alle (G1–G18)")),
             ("1-6", "G1–G6"),
             ("7-12", "G7–G12"),
             ("13-18", "G13–G18"),
@@ -1163,26 +1187,41 @@ class G105MainWindow(QMainWindow):
         scroll_layout.addStretch(1)
         scroll.setWidget(scroll_content)
         keys_outer.addWidget(scroll, stretch=1)
-        self.tabs.addTab(keys_container, "G-Tasten (G1–G6)")
+        self.tabs.addTab(keys_container, tr("G-Tasten (G1–G6)"))
 
         # Tab 2: G15 / G510 LCD Display
-        self.tabs.addTab(self._build_lcd_tab(), "LCD-Display (G15 / G510)")
+        self.tabs.addTab(self._build_lcd_tab(), tr("LCD-Display (G15 / G510)"))
 
         # Tab 3: Settings
+        settings_scroll = QScrollArea()
+        settings_scroll.setWidgetResizable(True)
+        settings_scroll.setFrameShape(FRAME_NO_FRAME)
         settings_page = QWidget()
         settings_layout = QVBoxLayout(settings_page)
         settings_layout.setContentsMargins(20, 18, 20, 18)
         settings_layout.setSpacing(14)
 
-        hw_group = QGroupBox("Tastatur & Hardware (Logitech G105 / G15 / G510)")
+        # Language selector (GUI + Tray + G15/G510 LCD)
+        lang_group = QGroupBox(tr("Sprache / Language (Oberfläche & LCD-Display)"))
+        lang_row = QHBoxLayout(lang_group)
+        lang_row.setSpacing(10)
+        lang_row.addWidget(QLabel(tr("Sprache / Language:")))
+        self.lang_combo = QComboBox()
+        for lang_id in VALID_LANGUAGES:
+            self.lang_combo.addItem(LANGUAGE_NAMES[lang_id], lang_id)
+        self.lang_combo.currentIndexChanged.connect(self._on_language_combo_changed)
+        lang_row.addWidget(self.lang_combo, stretch=1)
+        settings_layout.addWidget(lang_group)
+
+        hw_group = QGroupBox(tr("Tastatur & Hardware (Logitech G105 / G15 / G510)"))
         hw_layout = QVBoxLayout(hw_group)
         hw_layout.setSpacing(8)
 
         model_settings_row = QHBoxLayout()
-        model_settings_row.addWidget(QLabel("Ausgewähltes Tastatur-Modell:"))
+        model_settings_row.addWidget(QLabel(tr("Ausgewähltes Tastatur-Modell:")))
         self.settings_model_combo = QComboBox()
         for m_id in VALID_MODELS:
-            self.settings_model_combo.addItem(str(MODEL_SPECS[m_id]["name"]), m_id)
+            self.settings_model_combo.addItem(tr(str(MODEL_SPECS[m_id]["name"])), m_id)
         self.settings_model_combo.currentIndexChanged.connect(
             self._on_settings_model_combo_changed
         )
@@ -1190,34 +1229,36 @@ class G105MainWindow(QMainWindow):
         hw_layout.addLayout(model_settings_row)
 
         self.chk_hw_m_keys = QCheckBox(
-            "Profilwechsel per echter M1–M3-Taste an der Tastatur aktivieren"
+            tr("Profilwechsel per echter M1–M3-Taste an der Tastatur aktivieren")
         )
         self.chk_hw_m_keys.stateChanged.connect(self._on_settings_changed)
         hw_layout.addWidget(self.chk_hw_m_keys)
 
         self.chk_sync_leds = QCheckBox(
-            "M1–M3-LEDs an der Tastatur beim Profilwechsel synchronisieren"
+            tr("M1–M3-LEDs an der Tastatur beim Profilwechsel synchronisieren")
         )
         self.chk_sync_leds.stateChanged.connect(self._on_settings_changed)
         hw_layout.addWidget(self.chk_sync_leds)
 
         self.chk_unbind_fkeys = QCheckBox(
-            "Standard-F1–F6-Belegung der G-Tasten beim Verbinden deaktivieren (empfohlen)"
+            tr("Standard-F1–F6-Belegung der G-Tasten beim Verbinden deaktivieren (empfohlen)")
         )
         self.chk_unbind_fkeys.stateChanged.connect(self._on_settings_changed)
         hw_layout.addWidget(self.chk_unbind_fkeys)
 
         led_test_row = QHBoxLayout()
         led_test_row.setSpacing(10)
-        self.btn_led_test = QPushButton("LED-Test starten (5 Sek. alle LEDs an)")
+        self.btn_led_test = QPushButton(tr("LED-Test starten (5 Sek. alle LEDs an)"))
         self.btn_led_test.setToolTip(
-            "Schaltet M1, M2, M3, MR (sowie LCD- & Tastaturbeleuchtung bei G15/G510) "
-            "für 5 Sekunden gleichzeitig ein und stellt danach das aktive Profil wieder her."
+            tr(
+                "Schaltet M1, M2, M3, MR (sowie LCD- & Tastaturbeleuchtung bei G15/G510) "
+                "für 5 Sekunden gleichzeitig ein und stellt danach das aktive Profil wieder her."
+            )
         )
         self.btn_led_test.clicked.connect(self._start_led_test)
         led_test_row.addWidget(self.btn_led_test)
 
-        self.lbl_led_test_status = QLabel("Prüft, ob M1, M2, M3 & MR ansprechbar sind.")
+        self.lbl_led_test_status = QLabel(tr("Prüft, ob M1, M2, M3 & MR ansprechbar sind."))
         self.lbl_led_test_status.setObjectName("MutedHint")
         self.lbl_led_test_status.setWordWrap(True)
         led_test_row.addWidget(self.lbl_led_test_status, stretch=1)
@@ -1225,17 +1266,17 @@ class G105MainWindow(QMainWindow):
 
         settings_layout.addWidget(hw_group)
 
-        paste_group = QGroupBox("Text einfügen & Zwischenablage (Wayland / X11)")
+        paste_group = QGroupBox(tr("Text einfügen & Zwischenablage (Wayland / X11)"))
         paste_grid = QGridLayout(paste_group)
         paste_grid.setSpacing(10)
 
         self.chk_restore_clip = QCheckBox(
-            "Vorherigen Inhalt der Zwischenablage nach dem Einfügen wiederherstellen"
+            tr("Vorherigen Inhalt der Zwischenablage nach dem Einfügen wiederherstellen")
         )
         self.chk_restore_clip.stateChanged.connect(self._on_settings_changed)
         paste_grid.addWidget(self.chk_restore_clip, 0, 0, 1, 2)
 
-        paste_grid.addWidget(QLabel("Verzögerung vor Strg+V (ms):"), 1, 0)
+        paste_grid.addWidget(QLabel(tr("Verzögerung vor Strg+V (ms):")), 1, 0)
         self.spin_paste_delay = QSpinBox()
         self.spin_paste_delay.setRange(0, 500)
         self.spin_paste_delay.setSingleStep(10)
@@ -1244,51 +1285,55 @@ class G105MainWindow(QMainWindow):
         paste_grid.addWidget(self.spin_paste_delay, 1, 1, alignment=ALIGN_LEFT)
 
         session_info = QLabel(
-            f"Erkannte Sitzung: <b>{'Wayland' if is_wayland_session() else 'X11'}</b> – "
-            "Unter Zorin OS (Wayland) nutzt das Tool automatisch die Zwischenablage + "
-            "virtuelle Kernel-Tastatur (/dev/uinput) für Strg+V, sodass Umlaute und "
-            "Sonderzeichen in allen Wayland- und XWayland-Programmen zuverlässig ankommen."
+            tr(
+                "Erkannte Sitzung: <b>{sess}</b> – "
+                "Unter Wayland nutzt das Tool automatisch die Zwischenablage + "
+                "virtuelle Kernel-Tastatur (/dev/uinput) für Strg+V, sodass Umlaute und "
+                "Sonderzeichen in allen Wayland- und XWayland-Programmen zuverlässig ankommen.",
+                sess="Wayland" if is_wayland_session() else "X11",
+            )
         )
         session_info.setWordWrap(True)
         session_info.setObjectName("MutedHint")
         paste_grid.addWidget(session_info, 2, 0, 1, 2)
         settings_layout.addWidget(paste_group)
 
-        app_group = QGroupBox("Hintergrundbetrieb & System-Tray (Zorin OS)")
+        app_group = QGroupBox(tr("Hintergrundbetrieb & System-Tray (Zorin OS)"))
         app_layout = QVBoxLayout(app_group)
         app_layout.setSpacing(8)
 
         self.chk_minimize_tray = QCheckBox(
-            "Beim Schließen des Fensters im System-Tray weiterlaufen"
+            tr("Beim Schließen des Fensters im System-Tray weiterlaufen")
         )
         self.chk_minimize_tray.stateChanged.connect(self._on_settings_changed)
         app_layout.addWidget(self.chk_minimize_tray)
 
         self.chk_notifications = QCheckBox(
-            "Desktop-Benachrichtigungen bei Profilwechsel und Fehlern anzeigen"
+            tr("Desktop-Benachrichtigungen bei Profilwechsel und Fehlern anzeigen")
         )
         self.chk_notifications.stateChanged.connect(self._on_settings_changed)
         app_layout.addWidget(self.chk_notifications)
 
         self.chk_block_locked = QCheckBox(
-            "G-Tasten bei gesperrtem Bildschirm automatisch sperren (Sicherheit)"
+            tr("G-Tasten bei gesperrtem Bildschirm automatisch sperren (Sicherheit)")
         )
         self.chk_block_locked.stateChanged.connect(self._on_settings_changed)
         app_layout.addWidget(self.chk_block_locked)
 
         self.chk_autostart = QCheckBox(
-            "Beim Anmelden automatisch im System-Tray starten (~/.config/autostart)"
+            tr("Beim Anmelden automatisch im System-Tray starten (~/.config/autostart)")
         )
         self.chk_autostart.stateChanged.connect(self._on_autostart_toggled)
         app_layout.addWidget(self.chk_autostart)
 
-        cfg_path_lbl = QLabel(f"Konfigurationsdatei: <code>{self.cfg.path}</code>")
+        cfg_path_lbl = QLabel(tr("Konfigurationsdatei: <code>{path}</code>", path=self.cfg.path))
         cfg_path_lbl.setObjectName("MutedHint")
         app_layout.addWidget(cfg_path_lbl)
         settings_layout.addWidget(app_group)
 
         settings_layout.addStretch(1)
-        self.tabs.addTab(settings_page, "Einstellungen")
+        settings_scroll.setWidget(settings_page)
+        self.tabs.addTab(settings_scroll, tr("Einstellungen"))
 
         # Footer bar
         footer = QFrame()
@@ -1296,39 +1341,39 @@ class G105MainWindow(QMainWindow):
         footer_layout.setContentsMargins(18, 10, 18, 10)
         footer_layout.setSpacing(10)
 
-        self.feedback_lbl = QLabel(f"Konfiguration: {self.cfg.path}")
+        self.feedback_lbl = QLabel(tr("Konfiguration: {path}", path=self.cfg.path))
         self.feedback_lbl.setObjectName("MutedHint")
         footer_layout.addWidget(self.feedback_lbl, stretch=1)
 
-        import_btn = QPushButton("Importieren…")
+        import_btn = QPushButton(tr("Importieren…"))
         import_btn.setToolTip(
-            "Einzelnes Profil (in das aktuelle Profil) oder ein komplettes Backup (.json) importieren"
+            tr("Einzelnes Profil (in das aktuelle Profil) oder ein komplettes Backup (.json) importieren")
         )
         import_btn.clicked.connect(self._import_config_dialog)
         footer_layout.addWidget(import_btn)
 
-        self.export_btn = QPushButton("Exportieren ▾")
+        self.export_btn = QPushButton(tr("Exportieren ▾"))
         self.export_btn.setToolTip(
-            "Aktuelles Profil oder komplettes Backup (alle Profile & Einstellungen) als .json sichern"
+            tr("Aktuelles Profil oder komplettes Backup (alle Profile & Einstellungen) als .json sichern")
         )
         self.export_menu = QMenu(self)
-        self.act_export_single = QAction("Aktuelles Profil (M1) exportieren…", self)
+        self.act_export_single = QAction(tr("Aktuelles Profil ({prof}) exportieren…", prof="M1"), self)
         self.act_export_single.triggered.connect(self._export_single_profile_dialog)
         self.export_menu.addAction(self.act_export_single)
 
         act_export_full = QAction(
-            "Komplettes Backup (M1–M3 & Einstellungen) exportieren…", self
+            tr("Komplettes Backup (M1–M3 & Einstellungen) exportieren…"), self
         )
         act_export_full.triggered.connect(self._export_full_backup_dialog)
         self.export_menu.addAction(act_export_full)
         self.export_btn.setMenu(self.export_menu)
         footer_layout.addWidget(self.export_btn)
 
-        tray_btn = QPushButton("In Hintergrund (Tray)")
+        tray_btn = QPushButton(tr("In Hintergrund (Tray)"))
         tray_btn.clicked.connect(self.hide)
         footer_layout.addWidget(tray_btn)
 
-        save_btn = QPushButton("Speichern")
+        save_btn = QPushButton(tr("Speichern"))
         save_btn.setObjectName("PrimaryBtn")
         save_btn.clicked.connect(self._save_config_explicit)
         footer_layout.addWidget(save_btn)
@@ -1347,7 +1392,7 @@ class G105MainWindow(QMainWindow):
         layout.setSpacing(14)
 
         # Live Preview card (mirrors the real G15 bezel: round button left + 4 buttons below)
-        preview_group = QGroupBox("Live-Vorschau & Display-Tasten (Logitech G15 / G510 – 160×43 Pixel)")
+        preview_group = QGroupBox(tr("Live-Vorschau & Display-Tasten (Logitech G15 / G510 – 160×43 Pixel)"))
         preview_layout = QVBoxLayout(preview_group)
         preview_layout.setSpacing(10)
 
@@ -1363,14 +1408,14 @@ class G105MainWindow(QMainWindow):
 
         btn_lcd_menu = QPushButton("⟳")
         btn_lcd_menu.setFixedSize(34, 34)
-        btn_lcd_menu.setToolTip("Display-Menü wechseln (runde Taste links neben dem LCD)")
+        btn_lcd_menu.setToolTip(tr("Display-Menü wechseln (runde Taste links neben dem LCD)"))
         btn_lcd_menu.setStyleSheet(
             "border-radius: 17px; font-weight: 700; font-size: 15px;"
         )
         btn_lcd_menu.clicked.connect(lambda: self._on_hardware_lcd_key("LCD1"))
         screen_row.addWidget(btn_lcd_menu, alignment=ALIGN_BOTTOM)
 
-        self.lcd_preview_lbl = QLabel("Warte auf Vorschau…")
+        self.lcd_preview_lbl = QLabel(tr("Warte auf Vorschau…"))
         self.lcd_preview_lbl.setFixedSize(LCD_WIDTH * 2 + 8, LCD_HEIGHT * 2 + 8)
         self.lcd_preview_lbl.setAlignment(ALIGN_CENTER)
         self.lcd_preview_lbl.setStyleSheet(
@@ -1385,9 +1430,9 @@ class G105MainWindow(QMainWindow):
         softkey_row.setSpacing(6)
         self.lcd_softkey_buttons: list[QPushButton] = []
         for idx, lcd_id in enumerate(("LCD2", "LCD3", "LCD4", "LCD5"), start=1):
-            sk_btn = QPushButton(f"Taste {idx}")
+            sk_btn = QPushButton(tr("Taste {idx}", idx=idx))
             sk_btn.setFixedWidth(77)
-            sk_btn.setToolTip(f"Display-Taste {idx} unter dem LCD ({lcd_id})")
+            sk_btn.setToolTip(tr("Display-Taste {idx} unter dem LCD ({lcd_id})", idx=idx, lcd_id=lcd_id))
             sk_btn.clicked.connect(lambda checked, bid=lcd_id: self._on_hardware_lcd_key(bid))
             self.lcd_softkey_buttons.append(sk_btn)
             softkey_row.addWidget(sk_btn)
@@ -1396,17 +1441,19 @@ class G105MainWindow(QMainWindow):
 
         ctrl_col = QVBoxLayout()
         ctrl_col.setSpacing(6)
-        self.lcd_page_lbl = QLabel("Aktuelle Ansicht: <b>System-Monitor</b>")
+        self.lcd_page_lbl = QLabel(tr("Aktuelle Ansicht: <b>{title}</b>", title=tr("System-Monitor")))
         ctrl_col.addWidget(self.lcd_page_lbl)
 
-        btn_vol = QPushButton("Lautstärke-Balken testen (2s)")
+        btn_vol = QPushButton(tr("Lautstärke-Balken testen (2s)"))
         btn_vol.clicked.connect(lambda: self.lcd_controller.trigger_volume_overlay())
         ctrl_col.addWidget(btn_vol)
 
         hint = QLabel(
-            "<b>Runde Taste links (⟳):</b> schaltet durch die aktivierten Display-Menüs.<br>"
-            "<b>4 Tasten unter dem Display:</b> lösen die jeweils unten angezeigte Aktion aus "
-            "(z. B. Stoppuhr <i>START / RUNDE / RESET / TIMER</i> oder Profilwechsel <i>M1–M3</i>)."
+            tr(
+                "<b>Runde Taste links (⟳):</b> schaltet durch die aktivierten Display-Menüs.<br>"
+                "<b>4 Tasten unter dem Display:</b> lösen die jeweils unten angezeigte Aktion aus "
+                "(z. B. Stoppuhr <i>START / RUNDE / RESET / TIMER</i> oder Profilwechsel <i>M1–M3</i>)."
+            )
         )
         hint.setWordWrap(True)
         hint.setObjectName("MutedHint")
@@ -1418,26 +1465,26 @@ class G105MainWindow(QMainWindow):
         layout.addWidget(preview_group)
 
         # General & Overlays
-        gen_group = QGroupBox("Allgemein & Automatische Einblendungen (Overlays)")
+        gen_group = QGroupBox(tr("Allgemein & Automatische Einblendungen (Overlays)"))
         gen_grid = QGridLayout(gen_group)
         gen_grid.setSpacing(8)
 
-        self.chk_lcd_enabled = QCheckBox("G15 LCD-Display aktivieren")
+        self.chk_lcd_enabled = QCheckBox(tr("G15 LCD-Display aktivieren"))
         self.chk_lcd_enabled.stateChanged.connect(self._on_lcd_settings_changed)
         gen_grid.addWidget(self.chk_lcd_enabled, 0, 0)
 
-        self.chk_lcd_invert = QCheckBox("Display invertieren (heller Hintergrund)")
+        self.chk_lcd_invert = QCheckBox(tr("Display invertieren (heller Hintergrund)"))
         self.chk_lcd_invert.stateChanged.connect(self._on_lcd_settings_changed)
         gen_grid.addWidget(self.chk_lcd_invert, 0, 1)
 
         self.chk_lcd_vol_overlay = QCheckBox(
-            "Lautstärke-Balken bei Änderung automatisch einblenden (synchron mit System)"
+            tr("Lautstärke-Balken bei Änderung automatisch einblenden (synchron mit System)")
         )
         self.chk_lcd_vol_overlay.stateChanged.connect(self._on_lcd_settings_changed)
         gen_grid.addWidget(self.chk_lcd_vol_overlay, 1, 0, 1, 2)
 
         vol_dur_row = QHBoxLayout()
-        vol_dur_row.addWidget(QLabel("Anzeigedauer Lautstärke-Balken:"))
+        vol_dur_row.addWidget(QLabel(tr("Anzeigedauer Lautstärke-Balken:")))
         self.spin_vol_sec = QDoubleSpinBox()
         self.spin_vol_sec.setRange(0.5, 10.0)
         self.spin_vol_sec.setSingleStep(0.5)
@@ -1449,7 +1496,7 @@ class G105MainWindow(QMainWindow):
         gen_grid.addLayout(vol_dur_row, 2, 0, 1, 2)
 
         self.chk_lcd_gkey_overlay = QCheckBox(
-            "G-Tasten-Aktion beim Auslösen kurz auf dem Display anzeigen"
+            tr("G-Tasten-Aktion beim Auslösen kurz auf dem Display anzeigen")
         )
         self.chk_lcd_gkey_overlay.stateChanged.connect(self._on_lcd_settings_changed)
         gen_grid.addWidget(self.chk_lcd_gkey_overlay, 3, 0, 1, 2)
@@ -1459,14 +1506,14 @@ class G105MainWindow(QMainWindow):
         split_row = QHBoxLayout()
         split_row.setSpacing(12)
 
-        pages_group = QGroupBox("Durchschaltbare Ansichten (Display-Taste)")
+        pages_group = QGroupBox(tr("Durchschaltbare Ansichten (Display-Taste)"))
         pages_layout = QVBoxLayout(pages_group)
         pages_layout.setSpacing(6)
-        self.chk_page_system = QCheckBox("System-Monitor (G15_Display-Layout)")
-        self.chk_page_profile = QCheckBox("Profil & G-Tasten Übersicht")
-        self.chk_page_clock = QCheckBox("Große Uhr & Datum")
-        self.chk_page_stopwatch = QCheckBox("Stoppuhr & Countdown-Timer")
-        self.chk_page_media = QCheckBox("Spotify / Media (Play, Stop, <<, >>)")
+        self.chk_page_system = QCheckBox(tr("System-Monitor (G15_Display-Layout)"))
+        self.chk_page_profile = QCheckBox(tr("Profil & G-Tasten Übersicht"))
+        self.chk_page_clock = QCheckBox(tr("Große Uhr & Datum"))
+        self.chk_page_stopwatch = QCheckBox(tr("Stoppuhr & Countdown-Timer"))
+        self.chk_page_media = QCheckBox(tr("Spotify / Media (Play, Stop, <<, >>)"))
         for chk in (
             self.chk_page_system,
             self.chk_page_profile,
@@ -1479,17 +1526,17 @@ class G105MainWindow(QMainWindow):
         pages_layout.addStretch(1)
         split_row.addWidget(pages_group, stretch=1)
 
-        widgets_group = QGroupBox("System-Monitor-Elemente (einzeln schaltbar)")
+        widgets_group = QGroupBox(tr("System-Monitor-Elemente (einzeln schaltbar)"))
         widgets_grid = QGridLayout(widgets_group)
         widgets_grid.setSpacing(6)
         self.lcd_widget_checks: Dict[str, QCheckBox] = {
-            "clock": QCheckBox("Uhrzeit"),
-            "cpu_freq": QCheckBox("CPU-Frequenz"),
-            "cpu_bars": QCheckBox("CPU-Kern-Balken"),
-            "cpu_temp": QCheckBox("CPU-Temperatur"),
-            "gpu": QCheckBox("GPU-Temp / Auslastung"),
-            "ram": QCheckBox("RAM-% & Balken"),
-            "network": QCheckBox("Netzwerk Up / Down"),
+            "clock": QCheckBox(tr("Uhrzeit")),
+            "cpu_freq": QCheckBox(tr("CPU-Frequenz")),
+            "cpu_bars": QCheckBox(tr("CPU-Kern-Balken")),
+            "cpu_temp": QCheckBox(tr("CPU-Temperatur")),
+            "gpu": QCheckBox(tr("GPU-Temp / Auslastung")),
+            "ram": QCheckBox(tr("RAM-% & Balken")),
+            "network": QCheckBox(tr("Netzwerk Up / Down")),
         }
         for idx, chk in enumerate(self.lcd_widget_checks.values()):
             chk.stateChanged.connect(self._on_lcd_settings_changed)
@@ -1498,17 +1545,17 @@ class G105MainWindow(QMainWindow):
         # Network interface selector for System-Monitor
         net_row = QHBoxLayout()
         net_row.setSpacing(6)
-        net_row.addWidget(QLabel("Netzwerkkarte:"))
+        net_row.addWidget(QLabel(tr("Netzwerkkarte:")))
         self.net_iface_combo = QComboBox()
         self.net_iface_combo.setToolTip(
-            "Wähle die Netzwerkkarte für die Upload/Download-Anzeige im System-Monitor"
+            tr("Wähle die Netzwerkkarte für die Upload/Download-Anzeige im System-Monitor")
         )
         self.net_iface_combo.currentIndexChanged.connect(self._on_lcd_settings_changed)
         net_row.addWidget(self.net_iface_combo, stretch=1)
 
         btn_refresh_net = QPushButton("⟳")
         btn_refresh_net.setFixedWidth(30)
-        btn_refresh_net.setToolTip("Netzwerkkarten & Sensoren neu einlesen")
+        btn_refresh_net.setToolTip(tr("Netzwerkkarten & Sensoren neu einlesen"))
         btn_refresh_net.clicked.connect(self._refresh_net_and_sensors)
         net_row.addWidget(btn_refresh_net)
         widgets_grid.addLayout(net_row, 4, 0, 1, 2)
@@ -1522,11 +1569,11 @@ class G105MainWindow(QMainWindow):
         layout.addLayout(split_row)
 
         # Backlight controls (G15 LEDs)
-        bl_group = QGroupBox("G15 Beleuchtung (Helligkeit)")
+        bl_group = QGroupBox(tr("G15 Beleuchtung (Helligkeit)"))
         bl_grid = QGridLayout(bl_group)
         bl_grid.setSpacing(10)
 
-        bl_grid.addWidget(QLabel("LCD-Helligkeit:"), 0, 0)
+        bl_grid.addWidget(QLabel(tr("LCD-Helligkeit:")), 0, 0)
         self.slider_lcd_bl = QSlider(ORIENT_HORIZONTAL)
         self.slider_lcd_bl.setRange(0, 2)
         self.slider_lcd_bl.setTickInterval(1)
@@ -1535,11 +1582,11 @@ class G105MainWindow(QMainWindow):
             lambda val: self._on_backlight_changed("lcd", val)
         )
         bl_grid.addWidget(self.slider_lcd_bl, 0, 1)
-        self.lbl_lcd_bl = QLabel("Hell")
+        self.lbl_lcd_bl = QLabel(tr("Hell"))
         self.lbl_lcd_bl.setMinimumWidth(48)
         bl_grid.addWidget(self.lbl_lcd_bl, 0, 2)
 
-        bl_grid.addWidget(QLabel("Tastatur-Helligkeit:"), 1, 0)
+        bl_grid.addWidget(QLabel(tr("Tastatur-Helligkeit:")), 1, 0)
         self.slider_kbd_bl = QSlider(ORIENT_HORIZONTAL)
         self.slider_kbd_bl.setRange(0, 2)
         self.slider_kbd_bl.setTickInterval(1)
@@ -1548,7 +1595,7 @@ class G105MainWindow(QMainWindow):
             lambda val: self._on_backlight_changed("kbd", val)
         )
         bl_grid.addWidget(self.slider_kbd_bl, 1, 1)
-        self.lbl_kbd_bl = QLabel("Hell")
+        self.lbl_kbd_bl = QLabel(tr("Hell"))
         self.lbl_kbd_bl.setMinimumWidth(48)
         bl_grid.addWidget(self.lbl_kbd_bl, 1, 2)
         layout.addWidget(bl_group)
@@ -1561,7 +1608,7 @@ class G105MainWindow(QMainWindow):
         self.tray_icon = QSystemTrayIcon(self)
         self.tray_menu = QMenu()
 
-        self.act_show_hide = QAction("Fenster öffnen", self)
+        self.act_show_hide = QAction(tr("Fenster öffnen"), self)
         self.act_show_hide.triggered.connect(self._toggle_window_visibility)
         self.tray_menu.addAction(self.act_show_hide)
 
@@ -1578,7 +1625,7 @@ class G105MainWindow(QMainWindow):
         self.tray_profile_group.setExclusive(True)
         self.tray_profile_actions: Dict[str, QAction] = {}
         for prof in PROFILES:
-            act = QAction(f"Profil {prof}", self)
+            act = QAction(tr("Profil {prof}", prof=prof), self)
             act.setCheckable(True)
             act.triggered.connect(lambda checked, p=prof: self.select_profile(p))
             self.tray_profile_group.addAction(act)
@@ -1587,22 +1634,22 @@ class G105MainWindow(QMainWindow):
 
         self.tray_menu.addSeparator()
 
-        act_next_lcd = QAction("G15 LCD: Nächste Ansicht", self)
+        act_next_lcd = QAction(tr("G15 LCD: Nächste Ansicht"), self)
         act_next_lcd.triggered.connect(lambda: self._on_hardware_lcd_key("LCD1"))
         self.tray_menu.addAction(act_next_lcd)
 
-        self.act_pause = QAction("Listener pausieren", self)
+        self.act_pause = QAction(tr("Listener pausieren"), self)
         self.act_pause.setCheckable(True)
         self.act_pause.toggled.connect(self._on_toggle_pause)
         self.tray_menu.addAction(self.act_pause)
 
-        act_diag = QAction("HID-Diagnose…", self)
+        act_diag = QAction(tr("HID-Diagnose…"), self)
         act_diag.triggered.connect(self._open_diagnostics)
         self.tray_menu.addAction(act_diag)
 
         self.tray_menu.addSeparator()
 
-        act_quit = QAction("Beenden", self)
+        act_quit = QAction(tr("Beenden"), self)
         act_quit.triggered.connect(self.quit_application)
         self.tray_menu.addAction(act_quit)
 
@@ -1618,8 +1665,10 @@ class G105MainWindow(QMainWindow):
         icon = build_app_icon(profile=prof, connected=self._connected, paused=paused)
         self.setWindowIcon(icon)
         self.tray_icon.setIcon(icon)
-        state = "Pausiert" if paused else ("Verbunden" if self._connected else "Getrennt")
-        self.tray_icon.setToolTip(f"{__app_name__} v{__version__} – Profil {prof} ({state})")
+        state = tr("Pausiert") if paused else (tr("Verbunden") if self._connected else tr("Getrennt"))
+        self.tray_icon.setToolTip(
+            tr("{app} v{ver} – Profil {prof} ({state})", app=__app_name__, ver=__version__, prof=prof, state=state)
+        )
 
     def _active_g_keys(self) -> tuple[str, ...]:
         return g_keys_for_model(self.cfg.keyboard_model, self.listener.detected_pid)
@@ -1652,8 +1701,44 @@ class G105MainWindow(QMainWindow):
             self._autosave_timer.start()
             self.lcd_controller.request_redraw()
             self.feedback_lbl.setText(
-                f"Tastatur-Modell gespeichert: {MODEL_SPECS[model]['name']}"
+                tr("Tastatur-Modell gespeichert: {name}", name=tr(str(MODEL_SPECS[model]["name"])))
             )
+
+    def _on_language_combo_changed(self) -> None:
+        lang = str(self.lang_combo.currentData() or LANG_AUTO)
+        if self.cfg.settings.get("language", LANG_AUTO) == lang:
+            return
+        self.cfg.settings["language"] = lang
+        set_language(lang)
+        self._save_config()
+        self._rebuild_ui_for_language()
+
+    def _rebuild_ui_for_language(self) -> None:
+        """Rebuild GUI & tray immediately in the newly selected language and redraw LCD."""
+        cur_tab = self.tabs.currentIndex() if hasattr(self, "tabs") else 0
+        was_paused = self.listener.is_paused
+        if self._diag_dialog is not None:
+            self._diag_dialog.close()
+            self._diag_dialog = None
+        if hasattr(self, "tray_icon"):
+            self.tray_icon.hide()
+            self.tray_icon.deleteLater()
+
+        self._build_ui()
+        self._build_tray()
+        self._load_model_into_ui()
+        self._load_active_profile_into_ui()
+        self._load_settings_into_ui()
+        self._load_lcd_settings_into_ui()
+        self.act_pause.blockSignals(True)
+        self.act_pause.setChecked(was_paused)
+        self.act_pause.blockSignals(False)
+        self._on_connection_status(self._connected, self._status_text)
+        self._refresh_icons()
+        if 0 <= cur_tab < self.tabs.count():
+            self.tabs.setCurrentIndex(cur_tab)
+        self.lcd_controller.request_redraw()
+        self.feedback_lbl.setText(tr("Sprache umgestellt (Oberfläche & LCD-Display aktualisiert)."))
 
     def _set_key_bank_filter(self, bank_id: str) -> None:
         self._key_bank_filter = bank_id
@@ -1663,7 +1748,7 @@ class G105MainWindow(QMainWindow):
         active_keys = self._active_g_keys()
         is_18 = len(active_keys) > 6
         self.bank_filter_widget.setVisible(is_18)
-        self.tabs.setTabText(0, "G-Tasten (G1–G18)" if is_18 else "G-Tasten (G1–G6)")
+        self.tabs.setTabText(0, tr("G-Tasten (G1–G18)") if is_18 else tr("G-Tasten (G1–G6)"))
 
         if is_18:
             if self._key_bank_filter == "1-6":
@@ -1681,9 +1766,9 @@ class G105MainWindow(QMainWindow):
             card.setVisible(g_key in shown)
 
         prof = self.cfg.active_profile
-        key_range = "G1 bis G18" if is_18 else "G1 bis G6"
+        key_range = "G1–G18" if is_18 else "G1–G6"
         self.profile_banner.setText(
-            f"Aktives Profil: <b>{prof}</b> – Belegung für die Makro-Tasten {key_range}:"
+            tr("Aktives Profil: <b>{prof}</b> – Belegung für die Makro-Tasten {kr}:", prof=prof, kr=key_range)
         )
 
     def _load_active_profile_into_ui(self) -> None:
@@ -1696,12 +1781,13 @@ class G105MainWindow(QMainWindow):
         for g_key, card in self.key_cards.items():
             card.set_binding(self.cfg.get_binding(prof, g_key))
         if hasattr(self, "act_export_single"):
-            self.act_export_single.setText(f"Aktuelles Profil ({prof}) exportieren…")
+            self.act_export_single.setText(tr("Aktuelles Profil ({prof}) exportieren…", prof=prof))
         self._apply_visible_g_keys()
 
     def _load_settings_into_ui(self) -> None:
         s = self.cfg.settings
         widgets = (
+            self.lang_combo,
             self.chk_hw_m_keys,
             self.chk_sync_leds,
             self.chk_unbind_fkeys,
@@ -1715,6 +1801,8 @@ class G105MainWindow(QMainWindow):
         for w in widgets:
             w.blockSignals(True)
         try:
+            lang_idx = self.lang_combo.findData(str(s.get("language", LANG_AUTO)))
+            self.lang_combo.setCurrentIndex(lang_idx if lang_idx >= 0 else 0)
             self.chk_hw_m_keys.setChecked(bool(s.get("hardware_m_keys_enabled", True)))
             self.chk_sync_leds.setChecked(bool(s.get("sync_m_leds", True)))
             self.chk_unbind_fkeys.setChecked(bool(s.get("unbind_default_f_keys", True)))
@@ -1816,12 +1904,12 @@ class G105MainWindow(QMainWindow):
         self.net_iface_combo.blockSignals(True)
         try:
             self.net_iface_combo.clear()
-            self.net_iface_combo.addItem("Alle aktiven (Automatisch)", "auto")
+            self.net_iface_combo.addItem(tr("Alle aktiven (Automatisch)"), "auto")
             ifaces = list_network_interfaces()
             for iface in ifaces:
                 self.net_iface_combo.addItem(iface, iface)
             if selected and selected != "auto" and selected not in ifaces:
-                self.net_iface_combo.addItem(f"{selected} (nicht aktiv)", selected)
+                self.net_iface_combo.addItem(tr("{iface} (nicht aktiv)", iface=selected), selected)
             idx = self.net_iface_combo.findData(selected)
             self.net_iface_combo.setCurrentIndex(idx if idx >= 0 else 0)
         finally:
@@ -1829,13 +1917,13 @@ class G105MainWindow(QMainWindow):
 
     def _update_sensor_status_label(self) -> None:
         sample = SystemStatsCollector().sample()
-        cpu_txt = f"{int(round(sample.cpu_temp_c))}°C" if sample.cpu_temp_c is not None else "kein Sensor"
-        gpu_txt = f"{int(round(sample.gpu_temp_c))}°C" if sample.gpu_temp_c is not None else "kein Sensor"
+        cpu_txt = f"{int(round(sample.cpu_temp_c))}°C" if sample.cpu_temp_c is not None else tr("kein Sensor")
+        gpu_txt = f"{int(round(sample.gpu_temp_c))}°C" if sample.gpu_temp_c is not None else tr("kein Sensor")
         extra = ""
         if sample.gpu_temp_c is None and sample.cpu_temp_c is None:
-            extra = " (Keine Hardware-Temperatursensoren unter /sys/class/hwmon oder nvidia-smi gefunden.)"
+            extra = tr(" (Keine Hardware-Temperatursensoren unter /sys/class/hwmon oder nvidia-smi gefunden.)")
         self.sensor_status_lbl.setText(
-            f"Erkannte Sensoren: CPU-Temp: {cpu_txt} | GPU-Temp: {gpu_txt}{extra}"
+            tr("Erkannte Sensoren: CPU-Temp: {cpu} | GPU-Temp: {gpu}{extra}", cpu=cpu_txt, gpu=gpu_txt, extra=extra)
         )
 
     def _refresh_net_and_sensors(self) -> None:
@@ -1845,7 +1933,7 @@ class G105MainWindow(QMainWindow):
         self.lcd_controller.request_redraw()
 
     def _on_backlight_changed(self, kind: str, level: int) -> None:
-        bl_names = {0: "Aus", 1: "Mittel", 2: "Hell"}
+        bl_names = {0: tr("Aus"), 1: tr("Mittel"), 2: tr("Hell")}
         label = bl_names.get(level, str(level))
         if kind == "lcd":
             self.lbl_lcd_bl.setText(label)
@@ -1854,14 +1942,14 @@ class G105MainWindow(QMainWindow):
         ok = set_g15_backlight(kind, level)
         if not ok:
             self.feedback_lbl.setText(
-                "Helligkeit konnte nicht gesetzt werden (udev-Regel via ./install.sh aktualisieren)."
+                tr("Helligkeit konnte nicht gesetzt werden (udev-Regel via ./install.sh aktualisieren).")
             )
 
     def _on_lcd_toggle_invert(self) -> None:
         self.chk_lcd_invert.setChecked(not self.chk_lcd_invert.isChecked())
 
     def _on_lcd_backlight_synced(self, level: int) -> None:
-        bl_names = {0: "Aus", 1: "Mittel", 2: "Hell"}
+        bl_names = {0: tr("Aus"), 1: tr("Mittel"), 2: tr("Hell")}
         self.slider_lcd_bl.blockSignals(True)
         self.slider_lcd_bl.setValue(level)
         self.slider_lcd_bl.blockSignals(False)
@@ -1892,7 +1980,7 @@ class G105MainWindow(QMainWindow):
             TRANSFORM_FAST,
         )
         self.lcd_preview_lbl.setPixmap(pix)
-        self.lcd_page_lbl.setText(f"Aktuelle Ansicht: <b>{title}</b>")
+        self.lcd_page_lbl.setText(tr("Aktuelle Ansicht: <b>{title}</b>", title=title))
         labels = self.lcd_controller.current_softkey_labels()
         for btn, lbl in zip(self.lcd_softkey_buttons, labels):
             btn.setText(lbl)
@@ -1901,7 +1989,7 @@ class G105MainWindow(QMainWindow):
         prof = self.cfg.active_profile
         self.cfg.set_binding(prof, g_key, self.key_cards[g_key].get_binding())
         self._dirty = True
-        self.feedback_lbl.setText("Änderungen werden gespeichert…")
+        self.feedback_lbl.setText(tr("Änderungen werden gespeichert…"))
         self._autosave_timer.start()
         self.lcd_controller.request_redraw()
 
@@ -1925,32 +2013,32 @@ class G105MainWindow(QMainWindow):
         ok, ok_leds, failed_leds, snapshot = self.listener.start_led_test()
         if not ok:
             detail = (
-                f"Keine Schreibrechte für: {', '.join(failed_leds)} (udev-Regel prüfen)."
+                tr("Keine Schreibrechte für: {leds} (udev-Regel prüfen).", leds=", ".join(failed_leds))
                 if failed_leds
-                else "Keine G105/G15/G510-LEDs gefunden oder Tastatur nicht verbunden."
+                else tr("Keine G105/G15/G510-LEDs gefunden oder Tastatur nicht verbunden.")
             )
-            self.lbl_led_test_status.setText(f"Fehlgeschlagen: {detail}")
-            self.feedback_lbl.setText(f"LED-Test fehlgeschlagen: {detail}")
+            self.lbl_led_test_status.setText(tr("Fehlgeschlagen: {detail}", detail=detail))
+            self.feedback_lbl.setText(tr("LED-Test fehlgeschlagen: {detail}", detail=detail))
             return
 
         self._led_test_snapshot = snapshot
         self._led_test_remaining_s = 5
         self.btn_led_test.setEnabled(False)
-        self.btn_led_test.setText("LED-Test läuft… (5 s)")
+        self.btn_led_test.setText(tr("LED-Test läuft… ({sec} s)", sec=5))
         warn = (
-            f" | Ohne Rechte: {', '.join(failed_leds)}"
+            tr(" | Ohne Rechte: {leds}", leds=", ".join(failed_leds))
             if failed_leds
             else ""
         )
-        status_msg = f"Aktiv: {', '.join(ok_leds)}{warn}"
+        status_msg = tr("Aktiv: {leds}{warn}", leds=", ".join(ok_leds), warn=warn)
         self.lbl_led_test_status.setText(status_msg)
-        self.feedback_lbl.setText(f"LED-Test gestartet (5 s) – {status_msg}")
+        self.feedback_lbl.setText(tr("LED-Test gestartet (5 s) – {msg}", msg=status_msg))
         self._led_test_timer.start()
 
     def _on_led_test_tick(self) -> None:
         self._led_test_remaining_s -= 1
         if self._led_test_remaining_s > 0:
-            self.btn_led_test.setText(f"LED-Test läuft… ({self._led_test_remaining_s} s)")
+            self.btn_led_test.setText(tr("LED-Test läuft… ({sec} s)", sec=self._led_test_remaining_s))
             return
 
         self._led_test_timer.stop()
@@ -1958,12 +2046,12 @@ class G105MainWindow(QMainWindow):
         self.listener.finish_led_test(self._led_test_snapshot, self.cfg.active_profile)
         self._led_test_snapshot = {}
         self.btn_led_test.setEnabled(True)
-        self.btn_led_test.setText("LED-Test starten (5 Sek. alle LEDs an)")
+        self.btn_led_test.setText(tr("LED-Test starten (5 Sek. alle LEDs an)"))
         self.lbl_led_test_status.setText(
-            f"LED-Test beendet – aktives Profil ({self.cfg.active_profile}) wiederhergestellt."
+            tr("LED-Test beendet – aktives Profil ({prof}) wiederhergestellt.", prof=self.cfg.active_profile)
         )
         self.feedback_lbl.setText(
-            f"LED-Test beendet – Profil-LED {self.cfg.active_profile} wieder aktiv."
+            tr("LED-Test beendet – Profil-LED {prof} wieder aktiv.", prof=self.cfg.active_profile)
         )
 
     @staticmethod
@@ -2002,24 +2090,24 @@ class G105MainWindow(QMainWindow):
                     "X-GNOME-Autostart-Delay=2\n",
                     encoding="utf-8",
                 )
-                self.feedback_lbl.setText(f"Autostart aktiviert: {desktop_path}")
+                self.feedback_lbl.setText(tr("Autostart aktiviert: {path}", path=desktop_path))
             except OSError as exc:
-                self.feedback_lbl.setText(f"Autostart-Fehler: {exc}")
+                self.feedback_lbl.setText(tr("Autostart-Fehler: {exc}", exc=exc))
         else:
             try:
                 if desktop_path.exists():
                     desktop_path.unlink()
-                self.feedback_lbl.setText("Autostart deaktiviert.")
+                self.feedback_lbl.setText(tr("Autostart deaktiviert."))
             except OSError as exc:
-                self.feedback_lbl.setText(f"Autostart-Fehler: {exc}")
+                self.feedback_lbl.setText(tr("Autostart-Fehler: {exc}", exc=exc))
 
     def _save_config(self) -> None:
         try:
             saved_path = self.cfg.save()
             self._dirty = False
-            self.feedback_lbl.setText(f"Gespeichert: {saved_path}")
+            self.feedback_lbl.setText(tr("Gespeichert: {path}", path=saved_path))
         except OSError as exc:
-            self.feedback_lbl.setText(f"Fehler beim Speichern: {exc}")
+            self.feedback_lbl.setText(tr("Fehler beim Speichern: {exc}", exc=exc))
 
     def _save_config_explicit(self) -> None:
         self._autosave_timer.stop()
@@ -2034,9 +2122,9 @@ class G105MainWindow(QMainWindow):
         )
         file_path, _ = QFileDialog.getSaveFileName(
             self,
-            f"Profil {prof} exportieren",
+            tr("Profil {prof} exportieren", prof=prof),
             default_name,
-            "JSON-Dateien (*.json);;Alle Dateien (*)",
+            tr("JSON-Dateien (*.json);;Alle Dateien (*)"),
         )
         if not file_path:
             return
@@ -2044,15 +2132,17 @@ class G105MainWindow(QMainWindow):
             file_path += ".json"
         try:
             saved = self.cfg.export_single_profile(prof, Path(file_path))
-            self.feedback_lbl.setText(f"Profil {prof} exportiert: {saved}")
+            self.feedback_lbl.setText(tr("Profil {prof} exportiert: {path}", prof=prof, path=saved))
             QMessageBox.information(
                 self,
-                "Export erfolgreich",
-                f"Profil <b>{prof}</b> wurde erfolgreich gespeichert unter:\n{saved}",
+                tr("Export erfolgreich"),
+                tr("Profil <b>{prof}</b> wurde erfolgreich gespeichert unter:\n{path}", prof=prof, path=saved),
             )
         except OSError as exc:
             QMessageBox.critical(
-                self, "Export fehlgeschlagen", f"Datei konnte nicht geschrieben werden:\n{exc}"
+                self,
+                tr("Export fehlgeschlagen"),
+                tr("Datei konnte nicht geschrieben werden:\n{exc}", exc=exc),
             )
 
     def _export_full_backup_dialog(self) -> None:
@@ -2063,9 +2153,9 @@ class G105MainWindow(QMainWindow):
         )
         file_path, _ = QFileDialog.getSaveFileName(
             self,
-            "Komplettes Backup exportieren (alle Profile & Einstellungen)",
+            tr("Komplettes Backup exportieren (alle Profile & Einstellungen)"),
             default_name,
-            "JSON-Dateien (*.json);;Alle Dateien (*)",
+            tr("JSON-Dateien (*.json);;Alle Dateien (*)"),
         )
         if not file_path:
             return
@@ -2073,23 +2163,25 @@ class G105MainWindow(QMainWindow):
             file_path += ".json"
         try:
             saved = self.cfg.export_full_backup(Path(file_path))
-            self.feedback_lbl.setText(f"Komplettes Backup exportiert: {saved}")
+            self.feedback_lbl.setText(tr("Komplettes Backup exportiert: {path}", path=saved))
             QMessageBox.information(
                 self,
-                "Backup erfolgreich",
-                f"Alle Profile (M1–M3), LCD- und Systemeinstellungen wurden gespeichert unter:\n{saved}",
+                tr("Backup erfolgreich"),
+                tr("Alle Profile (M1–M3), LCD- und Systemeinstellungen wurden gespeichert unter:\n{path}", path=saved),
             )
         except OSError as exc:
             QMessageBox.critical(
-                self, "Export fehlgeschlagen", f"Datei konnte nicht geschrieben werden:\n{exc}"
+                self,
+                tr("Export fehlgeschlagen"),
+                tr("Datei konnte nicht geschrieben werden:\n{exc}", exc=exc),
             )
 
     def _import_config_dialog(self) -> None:
         file_path, _ = QFileDialog.getOpenFileName(
             self,
-            "Profil oder Backup importieren",
+            tr("Profil oder Backup importieren"),
             str(Path.home()),
-            "JSON-Dateien (*.json);;Alle Dateien (*)",
+            tr("JSON-Dateien (*.json);;Alle Dateien (*)"),
         )
         if not file_path:
             return
@@ -2099,8 +2191,8 @@ class G105MainWindow(QMainWindow):
         except (OSError, ValueError) as exc:
             QMessageBox.warning(
                 self,
-                "Import nicht möglich",
-                f"Die Datei konnte nicht gelesen werden:\n{exc}",
+                tr("Import nicht möglich"),
+                tr("Die Datei konnte nicht gelesen werden:\n{exc}", exc=exc),
             )
             return
 
@@ -2112,9 +2204,11 @@ class G105MainWindow(QMainWindow):
                 for p, k, c in commands[:12]
             ]
             if len(commands) > 12:
-                preview_lines.append(f"• … und {len(commands) - 12} weitere Befehle")
+                preview_lines.append(
+                    tr("• … und {n} weitere Befehle", n=len(commands) - 12)
+                )
             cmd_block = (
-                "<br><br><b>Enthaltene Programm-Befehle (bitte prüfen!):</b><br>"
+                tr("<br><br><b>Enthaltene Programm-Befehle (bitte prüfen!):</b><br>")
                 + "<br>".join(preview_lines)
             )
 
@@ -2122,22 +2216,30 @@ class G105MainWindow(QMainWindow):
             src_prof = html.escape(info["source_profile"] or "Export")
             target_prof = self.cfg.active_profile
             prompt = (
-                f"Einzelprofil (<b>{src_prof}</b>, {info['configured_keys']} belegte Tasten) erkannt.<br><br>"
-                f"Soll es in das aktuell gewählte Profil <b>{target_prof}</b> geladen werden?<br>"
-                f"(Die bestehenden Tasten in {target_prof} werden dabei ersetzt; andere Profile bleiben unverändert.)"
-                f"{cmd_block}"
+                tr(
+                    "Einzelprofil (<b>{src}</b>, {count} belegte Tasten) erkannt.<br><br>"
+                    "Soll es in das aktuell gewählte Profil <b>{target}</b> geladen werden?<br>"
+                    "(Die bestehenden Tasten in {target} werden dabei ersetzt; andere Profile bleiben unverändert.)",
+                    src=src_prof,
+                    count=info["configured_keys"],
+                    target=target_prof,
+                )
+                + cmd_block
             )
         else:
             prompt = (
-                f"Komplettes Backup ({info['configured_keys']} belegte Tasten in M1–M3) erkannt.<br><br>"
-                "Sollen alle Profile (M1–M3), Tastatur-Modell, LCD- und Systemeinstellungen "
-                "aus diesem Backup übernommen werden?"
-                f"{cmd_block}"
+                tr(
+                    "Komplettes Backup ({count} belegte Tasten in M1–M3) erkannt.<br><br>"
+                    "Sollen alle Profile (M1–M3), Tastatur-Modell, LCD- und Systemeinstellungen "
+                    "aus diesem Backup übernommen werden?",
+                    count=info["configured_keys"],
+                )
+                + cmd_block
             )
 
         answer = QMessageBox.question(
             self,
-            "Import bestätigen",
+            tr("Import bestätigen"),
             prompt,
             MSG_YES | MSG_NO,
             MSG_YES,
@@ -2149,7 +2251,9 @@ class G105MainWindow(QMainWindow):
             _, summary = self.cfg.import_from_file(src, target_profile=self.cfg.active_profile)
         except (OSError, ValueError) as exc:
             QMessageBox.critical(
-                self, "Import fehlgeschlagen", f"Fehler beim Importieren:\n{exc}"
+                self,
+                tr("Import fehlgeschlagen"),
+                tr("Fehler beim Importieren:\n{exc}", exc=exc),
             )
             return
 
@@ -2163,7 +2267,7 @@ class G105MainWindow(QMainWindow):
             self.listener.sync_profile_led(self.cfg.active_profile)
         self.lcd_controller.request_redraw()
         self.feedback_lbl.setText(summary)
-        QMessageBox.information(self, "Import erfolgreich", summary)
+        QMessageBox.information(self, tr("Import erfolgreich"), summary)
 
     def select_profile(self, profile: str, from_hardware: bool = False) -> None:
         if profile not in PROFILES:
@@ -2185,7 +2289,7 @@ class G105MainWindow(QMainWindow):
         if changed:
             self._save_config()
             if from_hardware and self.cfg.settings.get("show_notifications", True):
-                self._notify("Profil gewechselt", f"Aktives Profil: {profile}")
+                self._notify(tr("Profil gewechselt"), tr("Aktives Profil: {prof}", prof=profile))
 
     def _on_hardware_m_key(self, m_key: str) -> None:
         if not is_current_user_session_active():
@@ -2206,16 +2310,25 @@ class G105MainWindow(QMainWindow):
 
     def _on_mr_state_changed(self, state: str, g_key: str, message: str) -> None:
         self.feedback_lbl.setText(message)
-        if message.startswith("FEHLER:"):
-            self._notify("MR-Makro-Aufnahme nicht möglich", message, is_error=True)
+        is_error = "70-logitech-g105.rules" in message
+        if is_error:
+            self._notify(tr("MR-Makro-Aufnahme nicht möglich"), message, is_error=True)
+            self.lcd_controller.trigger_gkey_overlay(
+                tr("MAKRO-AUFNAHME FEHLER"), tr("Keine Leserechte auf Tastatur!")
+            )
         prof = self.cfg.active_profile
+        ctrl = self.mr_controller
         if state == MR_STATE_ARMED:
             self.lcd_controller.set_mr_overlay(
-                f"MR ({prof}): G-TASTE WAEHLEN", "G-Taste = Aufnahme | MR = Ende"
+                "armed", profile=prof, saved_key=ctrl.saved_key
             )
         elif state == MR_STATE_RECORDING:
             self.lcd_controller.set_mr_overlay(
-                f"AUFNAHME {prof}/{g_key} (BLINKT)", message.split("–")[0].strip()
+                "recording",
+                profile=prof,
+                g_key=g_key,
+                live_keys=ctrl.live_keys,
+                key_count=ctrl.key_count,
             )
         else:
             self.lcd_controller.set_mr_overlay(None)
@@ -2249,11 +2362,11 @@ class G105MainWindow(QMainWindow):
         if btype == ACTION_MACRO:
             fallback = format_macro_summary(binding.get("macro_events", []), max_steps=3)
         elif btype == ACTION_TEXT:
-            fallback = "Text eingefügt"
+            fallback = tr("Text eingefügt")
         else:
-            fallback = "Nicht belegt"
+            fallback = tr("Nicht belegt")
         detail = binding.get("label") or binding.get("command") or fallback
-        self.lcd_controller.trigger_gkey_overlay(f"PROFIL {prof} · {g_key}", str(detail))
+        self.lcd_controller.trigger_gkey_overlay(tr("PROFIL {prof} · {key}", prof=prof, key=g_key), str(detail))
         self._run_binding_async(f"{prof}/{g_key}", binding, settings, delay_s=0.0)
 
     def _on_test_key(self, g_key: str) -> None:
@@ -2267,7 +2380,7 @@ class G105MainWindow(QMainWindow):
         )
         if delay_s > 0:
             self.feedback_lbl.setText(
-                f"Test {prof}/{g_key}: Wechsle jetzt ins Zielfenster – Ausführung in 2 Sekunden…"
+                tr("Test {prof}/{key}: Wechsle jetzt ins Zielfenster – Ausführung in 2 Sekunden…", prof=prof, key=g_key)
             )
         self._run_binding_async(f"Test {prof}/{g_key}", binding, settings, delay_s=delay_s)
 
@@ -2308,8 +2421,8 @@ class G105MainWindow(QMainWindow):
     def _on_toggle_pause(self, paused: bool) -> None:
         self.listener.set_paused(paused)
         self._refresh_icons()
-        state = "pausiert" if paused else "aktiv"
-        self.feedback_lbl.setText(f"G-Tasten-Listener ist jetzt {state}.")
+        state = tr("pausiert") if paused else tr("aktiv")
+        self.feedback_lbl.setText(tr("G-Tasten-Listener ist jetzt {state}.", state=state))
 
     def _open_diagnostics(self) -> None:
         if self._diag_dialog is None:
@@ -2329,14 +2442,14 @@ class G105MainWindow(QMainWindow):
         self.showNormal()
         self.raise_()
         self.activateWindow()
-        self.act_show_hide.setText("Fenster verstecken")
+        self.act_show_hide.setText(tr("Fenster verstecken"))
 
     def hideEvent(self, event) -> None:  # type: ignore[override]
-        self.act_show_hide.setText("Fenster öffnen")
+        self.act_show_hide.setText(tr("Fenster öffnen"))
         super().hideEvent(event)
 
     def showEvent(self, event) -> None:  # type: ignore[override]
-        self.act_show_hide.setText("Fenster verstecken")
+        self.act_show_hide.setText(tr("Fenster verstecken"))
         super().showEvent(event)
 
     def _on_tray_activated(self, reason) -> None:

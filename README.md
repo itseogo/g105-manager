@@ -39,13 +39,14 @@ Optimized for **Zorin OS, Ubuntu, Linux Mint, Debian** and other Linux desktops 
   - **Automatic Volume Bar Overlay**: Synced with system volume (PipeWire/PulseAudio), pops up on volume/mute changes and auto-hides after 2 seconds (configurable).
   - **Live GUI Preview** (including interactive virtual bezel buttons) & **LCD/Keyboard backlight brightness controls**.
 - **Background Listener, System Tray & Lock-Screen Protection**: Runs quietly in the tray, automatically blocks G-keys and notifications while the screen is locked, and includes a 1-click **Autostart** toggle in Settings.
+- **Language Switcher (Deutsch / English)**: Switch between German, English, or automatic system locale in *Settings* — instantly updates the GUI, system tray, and the **G15 / G510 LCD display** (including blinking MR macro-recording instructions on the LCD).
 - **Profile Import & Export**: Export/import single profiles (`M1`/`M2`/`M3`) or a full backup (`.json`) for easy backup or migration to another PC.
 
 ### Installation (Zorin OS / Ubuntu / Linux Mint / Debian)
 
 #### Option 1 – Easiest: Prebuilt `.deb` Package (no `git`, no build tools required)
-1. Download **`g105-manager_1.3.3_all.deb`** (~65 KB) from the [GitHub Releases](https://github.com/itseogo/g105-manager/releases/latest) page.
-2. **Double-click** the `.deb` file to install via Software Center *(or run `sudo apt install ./g105-manager_1.3.3_all.deb` in a terminal)*.
+1. Download **`g105-manager_1.4.0_all.deb`** (~72 KB) from the [GitHub Releases](https://github.com/itseogo/g105-manager/releases/latest) page.
+2. **Double-click** the `.deb` file to install via Software Center *(or run `sudo apt install ./g105-manager_1.4.0_all.deb` in a terminal)*.
 3. Done! `udev` rules, permissions, and the application menu entry are configured automatically. You can enable **Autostart** directly inside the app under *Settings*.
 
 #### Option 2 – From Git Repository
@@ -116,13 +117,14 @@ Optimiert für **Zorin OS, Ubuntu, Linux Mint, Debian** und weitere Linux-Deskto
   - **Automatischer Lautstärke-Balken**: synchron mit der System-Lautstärke (PipeWire/PulseAudio), blendet sich bei jeder Lautstärkeänderung ein und verschwindet nach 2 Sekunden (konfigurierbar) automatisch wieder.
   - **Live-Vorschau inkl. virtueller 5 Display-Tasten in der GUI** und **Helligkeitsregler** für LCD- & Tastaturbeleuchtung.
 - **Hintergrund-Listener, System-Tray & Sperrbildschirm-Schutz**: läuft im System-Tray, sperrt G-Tasten & Benachrichtigungen automatisch bei gesperrtem Bildschirm und bietet 1-Klick-Autostart in den Einstellungen.
+- **Sprachumschaltung (Deutsch / English)**: Direkt in den *Einstellungen* zwischen Deutsch, Englisch und System-Automatik umschaltbar – stellt Oberfläche, Tray-Menü **und das G15-/G510-LCD-Display** (inkl. blinkender `MR`-Makro-Aufnahme-Anzeige am LCD) sofort um.
 - **Konfiguration & Umzug (Import / Export)**: gespeichert unter `~/.config/g105-manager/config.json`; Einzelprofile (`M1`/`M2`/`M3`) und Komplett-Backups lassen sich als `.json` exportieren und wieder importieren.
 
 ### Installation auf Zorin OS / Ubuntu / Linux Mint / Debian
 
 #### Option 1 – Am einfachsten: Fertiges `.deb`-Paket (kein `git`, keine Zusatz-Tools nötig!)
-1. Auf der [GitHub-Releases-Seite](https://github.com/itseogo/g105-manager/releases/latest) die Datei **`g105-manager_1.3.3_all.deb`** (~65 KB) herunterladen.
-2. **Doppelklick** auf die `.deb`-Datei im Dateimanager → **Installieren** *(oder im Terminal: `sudo apt install ./g105-manager_1.3.3_all.deb`)*.
+1. Auf der [GitHub-Releases-Seite](https://github.com/itseogo/g105-manager/releases/latest) die Datei **`g105-manager_1.4.0_all.deb`** (~72 KB) herunterladen.
+2. **Doppelklick** auf die `.deb`-Datei im Dateimanager → **Installieren** *(oder im Terminal: `sudo apt install ./g105-manager_1.4.0_all.deb`)*.
 3. Fertig! Die `udev`-Regeln, Rechte und der Startmenü-Eintrag werden vollautomatisch eingerichtet. Den **Autostart** kannst du anschließend direkt in der App unter *Einstellungen* per Häkchen aktivieren.
 
 #### Option 2 – Direkt aus dem Git-Repository

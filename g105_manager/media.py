@@ -18,6 +18,8 @@ import threading
 from dataclasses import dataclass
 from typing import List, Optional, Tuple
 
+from .i18n import tr
+
 logger = logging.getLogger(__name__)
 
 _MPRIS_PREFIX = "org.mpris.MediaPlayer2."
@@ -292,35 +294,35 @@ class MediaController:
     def play_pause(self) -> Tuple[bool, str]:
         bus_name = self._target_bus()
         if not bus_name:
-            return False, "Kein Spotify/Media-Player aktiv"
+            return False, tr("Kein Spotify/Media-Player aktiv")
         ok = self._call_player_method(bus_name, "PlayPause")
         return ok, f"{self._friendly_player_name(bus_name)}: Play/Pause"
 
     def stop(self) -> Tuple[bool, str]:
         bus_name = self._target_bus()
         if not bus_name:
-            return False, "Kein Spotify/Media-Player aktiv"
+            return False, tr("Kein Spotify/Media-Player aktiv")
         # Spotify Linux sometimes ignores Stop(); fall back to Pause() so Stop always halts playback
         ok = self._call_player_method(bus_name, "Stop")
         if not ok or "spotify" in bus_name.lower():
             self._call_player_method(bus_name, "Pause")
             ok = True
-        return ok, f"{self._friendly_player_name(bus_name)}: Stopp"
+        return ok, f"{self._friendly_player_name(bus_name)}: {tr('Stopp')}"
 
     def previous_track(self) -> Tuple[bool, str]:
         bus_name = self._target_bus()
         if not bus_name:
-            return False, "Kein Spotify/Media-Player aktiv"
+            return False, tr("Kein Spotify/Media-Player aktiv")
         with self._lock:
             self._last_action = "previous"
         ok = self._call_player_method(bus_name, "Previous")
-        return ok, f"{self._friendly_player_name(bus_name)}: Vorheriger Titel"
+        return ok, f"{self._friendly_player_name(bus_name)}: {tr('Vorheriger Titel')}"
 
     def next_track(self) -> Tuple[bool, str]:
         bus_name = self._target_bus()
         if not bus_name:
-            return False, "Kein Spotify/Media-Player aktiv"
+            return False, tr("Kein Spotify/Media-Player aktiv")
         with self._lock:
             self._last_action = "next"
         ok = self._call_player_method(bus_name, "Next")
-        return ok, f"{self._friendly_player_name(bus_name)}: Nächster Titel"
+        return ok, f"{self._friendly_player_name(bus_name)}: {tr('Nächster Titel')}"

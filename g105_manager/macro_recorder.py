@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .config import MAX_MACRO_DELAY_MS
+from .i18n import tr
 
 logger = logging.getLogger(__name__)
 
@@ -153,7 +154,10 @@ LINUX_KEY_NAMES: Dict[int, str] = {
 
 def key_code_to_label(code: int) -> str:
     """Return a clean human-readable label for a Linux evdev keycode."""
-    return LINUX_KEY_NAMES.get(code, f"Key{code}")
+    raw = LINUX_KEY_NAMES.get(code)
+    if raw is not None:
+        return tr(raw)
+    return f"Key{code}"
 
 
 def macro_total_duration_ms(events: List[Dict[str, Any]]) -> int:
@@ -182,7 +186,7 @@ def format_macro_summary(
       With show_delays=True and 5s pause -> 'A → (5,0 s) → B'
     """
     if not events:
-        return "(Kein Makro aufgezeichnet)"
+        return tr("(Kein Makro aufgezeichnet)")
 
     held_mods: List[int] = []
     steps: List[str] = []
@@ -227,11 +231,11 @@ def format_macro_summary(
         steps = downs
 
     if not steps:
-        return "(Leer)"
+        return tr("(Leer)")
 
     if len(steps) > max_steps:
         shown = " → ".join(steps[:max_steps])
-        return f"{shown} … ({len(steps)} Tasten)"
+        return tr("{shown} … ({count} Tasten)", shown=shown, count=len(steps))
     return " → ".join(steps)
 
 
@@ -445,6 +449,11 @@ class MacroRecordController:
         self._blink_stop = threading.Event()
         self._blink_thread: Optional[threading.Thread] = None
 
+        # Live info for LCD / GUI display
+        self.live_keys: str = ""
+        self.key_count: int = 0
+        self.saved_key: str = ""
+
     @property
     def state(self) -> str:
         with self._lock:
@@ -476,11 +485,12 @@ class MacroRecordController:
             with self._lock:
                 self._state = MR_STATE_ARMED
                 self._target_g_key = None
+            self.live_keys, self.key_count, self.saved_key = "", 0, ""
             self._safe_set_led(True)
             self._emit_state(
                 MR_STATE_ARMED,
                 None,
-                "MR aktiv: Drücke G-Taste für Aufnahme (oder erneut MR zum Beenden).",
+                tr("MR aktiv: Drücke G-Taste für Aufnahme (oder erneut MR zum Beenden)."),
             )
             return
 
@@ -489,8 +499,9 @@ class MacroRecordController:
             with self._lock:
                 self._state = MR_STATE_IDLE
                 self._target_g_key = None
+            self.live_keys, self.key_count, self.saved_key = "", 0, ""
             self._safe_set_led(False)
-            self._emit_state(MR_STATE_IDLE, None, "Makro-Aufnahmemodus beendet.")
+            self._emit_state(MR_STATE_IDLE, None, tr("Makro-Aufnahmemodus beendet."))
             return
 
         if cur == MR_STATE_RECORDING:
@@ -500,6 +511,8 @@ class MacroRecordController:
             with self._lock:
                 self._state = MR_STATE_ARMED
                 self._target_g_key = None
+            self.live_keys, self.key_count = "", 0
+            self.saved_key = target if (target and events) else ""
             self._safe_set_led(True)
 
             if target and events:
@@ -511,13 +524,20 @@ class MacroRecordController:
                 self._emit_state(
                     MR_STATE_ARMED,
                     None,
-                    f"Makro auf {target} gespeichert ({summary}). Nächste G-Taste wählen oder MR zum Beenden.",
+                    tr(
+                        "Makro auf {target} gespeichert ({summary}). Nächste G-Taste wählen oder MR zum Beenden.",
+                        target=target,
+                        summary=summary,
+                    ),
                 )
             else:
                 self._emit_state(
                     MR_STATE_ARMED,
                     None,
-                    f"Keine Tasten für {target or 'G-Taste'} erkannt – nächste G-Taste wählen oder MR zum Beenden.",
+                    tr(
+                        "Keine Tasten für {target} erkannt – nächste G-Taste wählen oder MR zum Beenden.",
+                        target=target or "G",
+                    ),
                 )
 
     def handle_g_key_in_mr_mode(self, g_key: str) -> bool:
@@ -548,20 +568,26 @@ class MacroRecordController:
             self._emit_state(
                 MR_STATE_IDLE,
                 None,
-                "FEHLER: Keine Leserechte auf Tastatur (/dev/input/event*) – "
-                "bitte udev-Regel 70-logitech-g105.rules aktualisieren (v1.3.1 .deb oder ./install.sh)!",
+                tr(
+                    "FEHLER: Keine Leserechte auf Tastatur (/dev/input/event*) – "
+                    "bitte udev-Regel 70-logitech-g105.rules aktualisieren (.deb oder ./install.sh)!"
+                ),
             )
             return True
 
         with self._lock:
             self._state = MR_STATE_RECORDING
             self._target_g_key = g_key
+        self.live_keys, self.key_count, self.saved_key = "", 0, ""
 
         self._start_blinking()
         self._emit_state(
             MR_STATE_RECORDING,
             g_key,
-            f"Aufnahme für {g_key} läuft (MR blinkt) – Tasten tippen, dann MR zum Speichern!",
+            tr(
+                "Aufnahme für {key} läuft (MR blinkt) – Tasten tippen, dann MR zum Speichern!",
+                key=g_key,
+            ),
         )
         return True
 
@@ -570,10 +596,16 @@ class MacroRecordController:
             if self._state != MR_STATE_RECORDING or not self._target_g_key:
                 return
             g_key = self._target_g_key
+        self.live_keys, self.key_count = summary, count
         self._emit_state(
             MR_STATE_RECORDING,
             g_key,
-            f"Aufnahme {g_key}: {summary} ({count} Tasten) – MR = Speichern",
+            tr(
+                "Aufnahme {key}: {summary} ({count} Tasten) – MR = Speichern",
+                key=g_key,
+                summary=summary,
+                count=count,
+            ),
         )
 
     def _start_blinking(self) -> None:

@@ -745,5 +745,110 @@ class TestMacroRecorder(unittest.TestCase):
             executor.close()
 
 
+class TestI18nAndMrLcd(unittest.TestCase):
+    def tearDown(self) -> None:
+        from g105_manager.i18n import set_language
+
+        set_language("de")
+
+    def test_zero_missing_english_translations(self) -> None:
+        import ast
+        from g105_manager import i18n
+
+        i18n.set_language("en")
+        pkg_dir = Path(__file__).resolve().parent.parent / "g105_manager"
+        missing = []
+        for py in sorted(pkg_dir.glob("*.py")):
+            if py.name.startswith("i18n"):
+                continue
+            tree = ast.parse(py.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if (
+                    isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Name)
+                    and node.func.id == "tr"
+                    and node.args
+                    and isinstance(node.args[0], ast.Constant)
+                    and isinstance(node.args[0].value, str)
+                ):
+                    s = node.args[0].value
+                    if s not in i18n._EN:
+                        missing.append((py.name, node.lineno, s))
+        self.assertEqual(missing, [], f"Missing English translations: {missing}")
+
+    def test_mr_lcd_overlay_german_and_english(self) -> None:
+        from g105_manager.config import default_config
+        from g105_manager.g15_lcd import G15LcdController, LCD_PAGE_STOPWATCH
+        from g105_manager.i18n import set_language
+
+        cfg_data = default_config()
+        ctrl = G15LcdController(get_config=lambda: cfg_data)
+
+        # German MR armed & recording on M1/G1
+        set_language("de")
+        ctrl.set_mr_overlay("armed", profile="M1")
+        canvas_de, title_de = ctrl.render_current_frame()
+        self.assertEqual(title_de, "MAKRO-AUFNAHME AKTIV")
+        self.assertEqual(len(canvas_de.to_g15_packet()), 992)
+
+        ctrl.set_mr_overlay("recording", profile="M1", g_key="G1", live_keys="Strg + C", key_count=2)
+        _, title_rec_de = ctrl.render_current_frame()
+        self.assertEqual(title_rec_de, "Aufnahme: M1/G1")
+
+        # Switch to English -> LCD MR screen, titles & softkeys switch immediately
+        set_language("en")
+        ctrl.set_mr_overlay("armed", profile="M1")
+        _, title_en = ctrl.render_current_frame()
+        self.assertEqual(title_en, "MACRO RECORDING ACTIVE")
+
+        ctrl.set_mr_overlay("recording", profile="M1", g_key="G1", live_keys="Ctrl + C", key_count=2)
+        _, title_rec_en = ctrl.render_current_frame()
+        self.assertEqual(title_rec_en, "Recording: M1/G1")
+
+        ctrl.set_mr_overlay(None)
+        ctrl.set_page(LCD_PAGE_STOPWATCH)
+        _, sw_title = ctrl.render_current_frame()
+        self.assertEqual(sw_title, "Stopwatch & Timer")
+        self.assertEqual(ctrl.current_softkey_labels(), ("START", "LAP", "RESET", "TIMER"))
+
+        # Macro key formatting also follows language
+        ctrl_c = [
+            {"code": 29, "down": True, "delay_ms": 0},
+            {"code": 46, "down": True, "delay_ms": 10},
+            {"code": 46, "down": False, "delay_ms": 10},
+            {"code": 29, "down": False, "delay_ms": 10},
+        ]
+        self.assertEqual(format_macro_summary(ctrl_c), "Ctrl + C")
+
+    def test_gui_live_language_switch(self) -> None:
+        from g105_manager.gui import G105MainWindow
+        from g105_manager.qt_compat import QApplication
+
+        app = QApplication.instance() or QApplication(sys.argv)
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "config.json"
+            cfg = ConfigManager(path=cfg_path)
+            cfg.settings["language"] = "de"
+            win = G105MainWindow(cfg)
+            try:
+                self.assertEqual(win.tabs.tabText(2), "Einstellungen")
+                idx_en = win.lang_combo.findData("en")
+                self.assertGreaterEqual(idx_en, 0)
+                win.lang_combo.setCurrentIndex(idx_en)
+                self.assertEqual(win.tabs.tabText(2), "Settings")
+                self.assertEqual(win.tabs.tabText(0), "G-Keys (G1–G6)")
+                saved = json.loads(cfg_path.read_text(encoding="utf-8"))
+                self.assertEqual(saved["settings"]["language"], "en")
+
+                idx_de = win.lang_combo.findData("de")
+                win.lang_combo.setCurrentIndex(idx_de)
+                self.assertEqual(win.tabs.tabText(2), "Einstellungen")
+            finally:
+                win._is_quitting = True
+                win._shutdown()
+                win.close()
+                app.processEvents()
+
+
 if __name__ == "__main__":
     unittest.main()

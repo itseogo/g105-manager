@@ -43,6 +43,7 @@ from .config import (
     g_keys_for_model,
 )
 from .macro_recorder import format_macro_summary
+from .i18n import is_english, tr
 from .media import MediaController, MediaState
 from .sysstats import SystemStats, SystemStatsCollector, VolumeMonitor, read_system_volume
 
@@ -75,6 +76,11 @@ LCD_PAGE_TITLES = {
 }
 
 WEEKDAYS_DE = ("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")
+WEEKDAYS_EN = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+
+
+def lcd_page_title(page: str) -> str:
+    return tr(LCD_PAGE_TITLES.get(page, page))
 
 # Crisp 5x7 bitmap font (each entry = 7 rows of 5-bit patterns, MSB on left: bit4..bit0)
 _FONT_5X7: Dict[str, Tuple[int, ...]] = {
@@ -573,7 +579,7 @@ class G15LcdController:
         # Temporary overlays: (expiry_monotonic, payload)
         self._volume_overlay: Optional[Tuple[float, int, bool]] = None
         self._gkey_overlay: Optional[Tuple[float, str, str]] = None
-        self._mr_overlay: Optional[Tuple[str, str]] = None
+        self._mr_overlay: Optional[Dict[str, Any]] = None
 
     @property
     def current_page(self) -> str:
@@ -672,11 +678,94 @@ class G15LcdController:
             self._gkey_overlay = (time.monotonic() + 1.5, title, detail)
         self.request_redraw()
 
-    def set_mr_overlay(self, title: Optional[str], detail: Optional[str] = None) -> None:
-        """Show or clear persistent MR macro-recording instructions on the G15/G510 LCD."""
+    def set_mr_overlay(
+        self,
+        state: Optional[str],
+        profile: str = "M1",
+        g_key: str = "",
+        live_keys: str = "",
+        key_count: int = 0,
+        saved_key: str = "",
+        error: bool = False,
+    ) -> None:
+        """Show or clear the persistent, blinking MR macro-recording screen on the G15/G510 LCD.
+
+        state: None (clear), "armed" (waiting for G-key) or "recording" (capturing keys).
+        """
         with self._lock:
-            self._mr_overlay = (title, detail or "") if title else None
+            if not state:
+                self._mr_overlay = None
+            else:
+                prev = self._mr_overlay or {}
+                saved_until = float(prev.get("saved_until", 0.0))
+                saved_name = str(prev.get("saved_key", ""))
+                if saved_key:
+                    saved_until = time.monotonic() + 3.0
+                    saved_name = saved_key
+                self._mr_overlay = {
+                    "state": state,
+                    "profile": profile,
+                    "g_key": g_key,
+                    "live_keys": live_keys,
+                    "key_count": int(key_count),
+                    "saved_key": saved_name,
+                    "saved_until": saved_until,
+                    "error": bool(error),
+                }
         self.request_redraw()
+
+    def _draw_mr_overlay(self, c: LcdCanvas, ov: Dict[str, Any], now: float) -> str:
+        """Draw the blinking MR recording screen. Returns the preview title."""
+        blink_on = int(now * 2.5) % 2 == 0
+        profile = str(ov.get("profile", "M1"))
+        g_key = str(ov.get("g_key", ""))
+        c.draw_rect(0, 0, LCD_WIDTH, LCD_HEIGHT, True)
+
+        if ov.get("state") == "recording" and g_key:
+            target = f"{profile}/{g_key}"
+            header = tr("MAKRO AUF {target}", target=target)
+            # Blinking header bar (inverts every 0.4 s, like the blinking MR LED)
+            if blink_on:
+                c.fill_rect(1, 1, LCD_WIDTH - 2, 11, True)
+            c.draw_text(LCD_WIDTH // 2, 3, header, on=not blink_on, align="center", max_width=150)
+            c.draw_text(
+                LCD_WIDTH // 2,
+                15,
+                tr("Wird aufgezeichnet..."),
+                align="center",
+                max_width=152,
+            )
+            keys = str(ov.get("live_keys", "")) or tr("Tasten jetzt drücken...")
+            count = int(ov.get("key_count", 0))
+            if count:
+                keys = f"{keys} ({count})"
+            # Show the most recent part of the sequence
+            while keys and c.text_width(keys) > 150:
+                keys = ".." + keys[3:]
+            c.draw_text(4, 24, keys, max_width=152)
+            c.draw_hline(1, 33, LCD_WIDTH - 2, True)
+            c.draw_text(LCD_WIDTH // 2, 35, tr("MR = Speichern"), align="center", max_width=150)
+            return tr("Aufnahme: {target}", target=target)
+
+        # ARMED: waiting for G-key selection
+        header = tr("MAKRO-AUFNAHME AKTIV")
+        if blink_on:
+            c.fill_rect(1, 1, LCD_WIDTH - 2, 11, True)
+        c.draw_text(LCD_WIDTH // 2, 3, header, on=not blink_on, align="center", max_width=150)
+        if ov.get("error"):
+            c.draw_text(4, 15, tr("Keine Leserechte auf Tastatur!"), max_width=152)
+            c.draw_text(4, 24, tr("udev-Regel aktualisieren"), max_width=152)
+        else:
+            c.draw_text(LCD_WIDTH // 2, 15, tr("Bitte G-Taste wählen"), align="center", max_width=150)
+            saved_key = str(ov.get("saved_key", ""))
+            if saved_key and now < float(ov.get("saved_until", 0.0)):
+                line = tr("Gespeichert: {target}", target=f"{profile}/{saved_key}")
+            else:
+                line = tr("Profil {profile} aktiv", profile=profile)
+            c.draw_text(LCD_WIDTH // 2, 24, line, align="center", max_width=150)
+        c.draw_hline(1, 33, LCD_WIDTH - 2, True)
+        c.draw_text(LCD_WIDTH // 2, 35, tr("G = Start   MR = Ende"), align="center", max_width=150)
+        return header
 
     def _current_stopwatch_value(self, now: Optional[float] = None) -> float:
         now = time.monotonic() if now is None else now
@@ -732,9 +821,9 @@ class G15LcdController:
 
         if page == LCD_PAGE_STOPWATCH:
             b1 = "STOP" if sw_running else "START"
-            b2 = "RUNDE" if sw_mode == "stopwatch" else "+1m"
+            b2 = tr("RUNDE") if sw_mode == "stopwatch" else "+1m"
             b3 = "RESET"
-            b4 = "TIMER" if sw_mode == "stopwatch" else "STOPP"
+            b4 = "TIMER" if sw_mode == "stopwatch" else tr("STOPP")
             return (b1, b2, b3, b4)
 
         if page == LCD_PAGE_MEDIA:
@@ -749,10 +838,10 @@ class G15LcdController:
             return ("M1", "M2", "M3", bank_lbl)
 
         if page == LCD_PAGE_CLOCK:
-            return ("OHNE S" if show_sec else "MIT S", "INV", "VOL", "HELL")
+            return (tr("OHNE S") if show_sec else tr("MIT S"), "INV", "VOL", tr("HELL"))
 
         # System-Monitor page
-        return ("PROF", "INV", "VOL", "HELL")
+        return ("PROF", "INV", "VOL", tr("HELL"))
 
     def handle_lcd_button(self, btn_name: str) -> Optional[str]:
         """Handle physical G15/G510 LCD buttons:
@@ -761,7 +850,7 @@ class G15LcdController:
         """
         if btn_name == "LCD1":
             page = self.next_page()
-            return f"LCD-Menü: {LCD_PAGE_TITLES.get(page, page)}"
+            return tr("LCD-Menü: {page}", page=lcd_page_title(page))
 
         with self._lock:
             page = self._current_page
@@ -791,25 +880,25 @@ class G15LcdController:
                         if self._sw_running:
                             self._sw_elapsed += now - self._sw_started_at
                             self._sw_running = False
-                            msg = "Stoppuhr pausiert"
+                            msg = tr("Stoppuhr pausiert")
                         else:
                             self._sw_started_at = now
                             self._sw_running = True
-                            msg = "Stoppuhr gestartet"
+                            msg = tr("Stoppuhr gestartet")
                     else:
                         if self._sw_running:
                             self._timer_remaining = max(
                                 0.0, self._timer_remaining - (now - self._sw_started_at)
                             )
                             self._sw_running = False
-                            msg = "Timer pausiert"
+                            msg = tr("Timer pausiert")
                         else:
                             if self._timer_remaining <= 0.0:
                                 self._timer_remaining = self._timer_preset_s
                             self._timer_finished = False
                             self._sw_started_at = now
                             self._sw_running = True
-                            msg = "Timer gestartet"
+                            msg = tr("Timer gestartet")
                 self.request_redraw()
                 return msg
 
@@ -817,7 +906,7 @@ class G15LcdController:
                 with self._lock:
                     if self._sw_mode == "stopwatch":
                         self._sw_lap_s = self._current_stopwatch_value(now)
-                        msg = f"Rundenzeit gespeichert: {self._format_duration(self._sw_lap_s)}"
+                        msg = tr("Rundenzeit gespeichert: {val}", val=self._format_duration(self._sw_lap_s))
                     else:
                         if self._sw_running:
                             self._timer_remaining = max(
@@ -827,7 +916,7 @@ class G15LcdController:
                         self._timer_remaining = min(3599.0, self._timer_remaining + 60.0)
                         self._timer_preset_s = max(60.0, self._timer_remaining)
                         self._timer_finished = False
-                        msg = f"Timer +1 Min ({self._format_mmss(self._timer_remaining)})"
+                        msg = tr("Timer +1 Min ({val})", val=self._format_mmss(self._timer_remaining))
                 self.request_redraw()
                 return msg
 
@@ -837,11 +926,11 @@ class G15LcdController:
                     if self._sw_mode == "stopwatch":
                         self._sw_elapsed = 0.0
                         self._sw_lap_s = None
-                        msg = "Stoppuhr zurückgesetzt"
+                        msg = tr("Stoppuhr zurückgesetzt")
                     else:
                         self._timer_remaining = self._timer_preset_s
                         self._timer_finished = False
-                        msg = "Timer zurückgesetzt"
+                        msg = tr("Timer zurückgesetzt")
                 self.request_redraw()
                 return msg
 
@@ -857,7 +946,7 @@ class G15LcdController:
                         self._sw_running = False
                     self._sw_mode = "timer" if self._sw_mode == "stopwatch" else "stopwatch"
                     self._timer_finished = False
-                    msg = "LCD-Modus: Timer" if self._sw_mode == "timer" else "LCD-Modus: Stoppuhr"
+                    msg = tr("LCD-Modus: Timer") if self._sw_mode == "timer" else tr("LCD-Modus: Stoppuhr")
                 self.request_redraw()
                 return msg
 
@@ -868,7 +957,7 @@ class G15LcdController:
                 if self._on_select_profile is not None:
                     self._on_select_profile(prof)
                 self.request_redraw()
-                return f"Profil {prof} aktiviert"
+                return tr("Profil {prof} aktiviert", prof=prof)
             if btn_name == "LCD5":
                 model_keys = g_keys_for_model(self._get_config().get("keyboard_model", "auto"))
                 if len(model_keys) > 6:
@@ -876,43 +965,43 @@ class G15LcdController:
                         self._profile_bank_idx = (self._profile_bank_idx + 1) % 3
                         idx = self._profile_bank_idx
                     self.request_redraw()
-                    return f"LCD G-Tasten-Bank: {('G1–G6', 'G7–G12', 'G13–G18')[idx]}"
+                    return tr("LCD G-Tasten-Bank: {bank}", bank=("G1–G6", "G7–G12", "G13–G18")[idx])
                 self.trigger_volume_overlay()
-                return "LCD: Lautstärke eingeblendet"
+                return tr("LCD: Lautstärke eingeblendet")
 
         # --- Page: Große Uhr & Datum ---
         if page == LCD_PAGE_CLOCK:
             if btn_name == "LCD2":
                 with self._lock:
                     self._clock_show_seconds = not self._clock_show_seconds
-                    state = "mit Sekunden" if self._clock_show_seconds else "ohne Sekunden"
+                    state = tr("mit Sekunden") if self._clock_show_seconds else tr("ohne Sekunden")
                 self.request_redraw()
-                return f"Uhr-Anzeige: {state}"
+                return tr("Uhr-Anzeige: {state}", state=state)
             if btn_name == "LCD3":
                 if self._on_toggle_invert is not None:
                     self._on_toggle_invert()
-                return "LCD-Invertierung umgeschaltet"
+                return tr("LCD-Invertierung umgeschaltet")
             if btn_name == "LCD4":
                 self.trigger_volume_overlay()
-                return "LCD: Lautstärke eingeblendet"
+                return tr("LCD: Lautstärke eingeblendet")
             if btn_name == "LCD5":
                 lvl = self._cycle_lcd_backlight()
-                return f"LCD-Helligkeit: {('Aus', 'Mittel', 'Hell')[lvl]}"
+                return tr("LCD-Helligkeit: {level}", level=(tr("Aus"), tr("Mittel"), tr("Hell"))[lvl])
 
         # --- Page: System-Monitor ---
         if btn_name == "LCD2":
             nxt = self._cycle_profile()
-            return f"Profil gewechselt: {nxt}"
+            return tr("Profil gewechselt: {prof}", prof=nxt)
         if btn_name == "LCD3":
             if self._on_toggle_invert is not None:
                 self._on_toggle_invert()
-            return "LCD-Invertierung umgeschaltet"
+            return tr("LCD-Invertierung umgeschaltet")
         if btn_name == "LCD4":
             self.trigger_volume_overlay()
-            return "LCD: Lautstärke eingeblendet"
+            return tr("LCD: Lautstärke eingeblendet")
         if btn_name == "LCD5":
             lvl = self._cycle_lcd_backlight()
-            return f"LCD-Helligkeit: {('Aus', 'Mittel', 'Hell')[lvl]}"
+            return tr("LCD-Helligkeit: {level}", level=(tr("Aus"), tr("Mittel"), tr("Hell"))[lvl])
 
         return None
 
@@ -940,7 +1029,7 @@ class G15LcdController:
                 self._gkey_overlay = None
                 gkey_ov = None
 
-            mr_ov = self._mr_overlay
+            mr_ov = dict(self._mr_overlay) if self._mr_overlay else None
 
             enabled = self.enabled_pages()
             if self._current_page not in enabled:
@@ -949,16 +1038,16 @@ class G15LcdController:
 
         canvas = LcdCanvas()
 
-        # Priority 0: Active MR Macro Recording Mode
+        # Priority 0: Active MR Macro Recording Mode (blinking screen)
         if mr_ov is not None:
-            self._draw_gkey_overlay(canvas, mr_ov[0], mr_ov[1])
-            return canvas, mr_ov[0]
+            title = self._draw_mr_overlay(canvas, mr_ov, now)
+            return canvas, title
 
         # Priority 1: Live Volume Bar Overlay (auto-hides after 2 seconds)
         if vol_ov is not None:
             _, percent, muted = vol_ov
             self._draw_volume_overlay(canvas, percent, muted)
-            return canvas, "Lautstärke"
+            return canvas, tr("Lautstärke")
 
         # Priority 2: G-Key Feedback Overlay
         if gkey_ov is not None:
@@ -973,15 +1062,15 @@ class G15LcdController:
                 self._last_stats = self._stats_collector.sample(net_interface=net_iface)
                 self._last_stats_ts = now
             self._draw_system_page(canvas, self._last_stats, cfg, lcd_cfg)
-            return canvas, LCD_PAGE_TITLES[LCD_PAGE_SYSTEM]
+            return canvas, lcd_page_title(LCD_PAGE_SYSTEM)
 
         if page == LCD_PAGE_PROFILE:
             self._draw_profile_page(canvas, cfg)
-            return canvas, LCD_PAGE_TITLES[LCD_PAGE_PROFILE]
+            return canvas, lcd_page_title(LCD_PAGE_PROFILE)
 
         if page == LCD_PAGE_STOPWATCH:
             self._draw_stopwatch_page(canvas, now)
-            return canvas, LCD_PAGE_TITLES[LCD_PAGE_STOPWATCH]
+            return canvas, lcd_page_title(LCD_PAGE_STOPWATCH)
 
         if page == LCD_PAGE_MEDIA:
             if now - self._last_media_ts >= 0.8:
@@ -989,15 +1078,15 @@ class G15LcdController:
                 self._last_media_ts = now
                 self._media_scroll_tick += 1
             self._draw_media_page(canvas, self._last_media)
-            return canvas, LCD_PAGE_TITLES[LCD_PAGE_MEDIA]
+            return canvas, lcd_page_title(LCD_PAGE_MEDIA)
 
         self._draw_clock_page(canvas, cfg)
-        return canvas, LCD_PAGE_TITLES[LCD_PAGE_CLOCK]
+        return canvas, lcd_page_title(LCD_PAGE_CLOCK)
 
     def _draw_volume_overlay(self, c: LcdCanvas, percent: int, muted: bool) -> None:
         c.draw_rect(0, 0, LCD_WIDTH, LCD_HEIGHT, True)
         c.draw_speaker_icon(8, 6, muted=muted)
-        header = "STUMM" if muted else "LAUTSTÄRKE"
+        header = tr("STUMM") if muted else tr("LAUTSTÄRKE")
         c.draw_text(26, 8, header, scale=1)
         val_txt = "0%" if muted else f"{percent}%"
         c.draw_text(LCD_WIDTH - 8, 8, val_txt, scale=1, align="right")
@@ -1150,7 +1239,7 @@ class G15LcdController:
             return txt[0] if txt else "Text"
         if btype == ACTION_MACRO:
             evs = binding.get("macro_events", [])
-            return format_macro_summary(evs, max_steps=2) if evs else "Makro"
+            return format_macro_summary(evs, max_steps=2) if evs else tr("Makro")
         return "---"
 
     def _draw_clock_page(self, c: LcdCanvas, cfg: Dict[str, Any]) -> None:
@@ -1158,8 +1247,12 @@ class G15LcdController:
         with self._lock:
             show_sec = self._clock_show_seconds
         time_str = time.strftime("%H:%M:%S" if show_sec else "%H:%M", now)
-        day_name = WEEKDAYS_DE[now.tm_wday]
-        date_str = f"{day_name}, {time.strftime('%d.%m.%Y', now)}"
+        if is_english():
+            day_name = WEEKDAYS_EN[now.tm_wday]
+            date_str = f"{day_name}, {time.strftime('%Y-%m-%d', now)}"
+        else:
+            day_name = WEEKDAYS_DE[now.tm_wday]
+            date_str = f"{day_name}, {time.strftime('%d.%m.%Y', now)}"
         prof = cfg.get("active_profile", "M1")
 
         # Large 2x digital clock centered at top
@@ -1200,8 +1293,8 @@ class G15LcdController:
             lap = self._sw_lap_s
             finished = self._timer_finished
 
-        header = "STOPPUHR" if mode == "stopwatch" else "TIMER"
-        status_tag = "LAEUFT" if running else ("FERTIG!" if finished else "BEREIT")
+        header = tr("STOPPUHR") if mode == "stopwatch" else "TIMER"
+        status_tag = tr("LAEUFT") if running else (tr("FERTIG!") if finished else tr("BEREIT"))
         c.fill_rect(0, 0, LCD_WIDTH, 9, True)
         c.draw_text(3, 1, header, scale=1, on=False)
         c.draw_text(LCD_WIDTH - 3, 1, status_tag, scale=1, on=False, align="right")
@@ -1215,7 +1308,7 @@ class G15LcdController:
             c.draw_text(LCD_WIDTH // 2, 14, "00:00!", scale=2, on=False, align="center")
         elif lap is not None and mode == "stopwatch":
             c.draw_text(4, 13, time_str, scale=2)
-            c.draw_text(LCD_WIDTH - 3, 13, "RUNDE", scale=1, align="right")
+            c.draw_text(LCD_WIDTH - 3, 13, tr("RUNDE"), scale=1, align="right")
             c.draw_text(
                 LCD_WIDTH - 3,
                 22,
@@ -1245,8 +1338,8 @@ class G15LcdController:
             c.draw_text(
                 LCD_WIDTH - 3, 1, time.strftime("%H:%M"), scale=1, on=False, align="right"
             )
-            c.draw_text(LCD_WIDTH // 2, 13, "Kein Player aktiv", scale=1, align="center")
-            c.draw_text(LCD_WIDTH // 2, 23, "Spotify starten...", scale=1, align="center")
+            c.draw_text(LCD_WIDTH // 2, 13, tr("Kein Player aktiv"), scale=1, align="center")
+            c.draw_text(LCD_WIDTH // 2, 23, tr("Spotify starten..."), scale=1, align="center")
             c.draw_softkey_bar(self.current_softkey_labels())
             return
 
@@ -1267,7 +1360,7 @@ class G15LcdController:
             c.draw_text(2, 10, "< ---", scale=1, max_width=156)
 
         # Row 2 (y = 18): Highlighted current track (auto-scrolls if long)
-        cur_text = state.title or "(Kein Titel)"
+        cur_text = state.title or tr("(Kein Titel)")
         if state.artist and state.prev_title:
             cur_text = f"{cur_text} - {state.artist}"
         c.fill_rect(0, 17, LCD_WIDTH, 9, True)
@@ -1281,7 +1374,7 @@ class G15LcdController:
             frac = min(1.0, max(0.0, state.position_s / state.length_s))
             c.draw_bar(2, 27, LCD_WIDTH - 4, 5, frac, border=True)
         else:
-            c.draw_text(2, 26, "> (Warteschlange)", scale=1, max_width=156)
+            c.draw_text(2, 26, tr("> (Warteschlange)"), scale=1, max_width=156)
 
         c.draw_softkey_bar(self.current_softkey_labels())
 
@@ -1322,7 +1415,7 @@ class G15LcdController:
                     if self._on_preview_frame is not None:
                         try:
                             blank = LcdCanvas().to_preview_rgb(invert=False)
-                            self._on_preview_frame(blank, "LCD deaktiviert")
+                            self._on_preview_frame(blank, tr("LCD deaktiviert"))
                         except Exception:
                             pass
 
@@ -1334,6 +1427,8 @@ class G15LcdController:
                     self._sw_running or self._timer_finished
                 ):
                     wait_s = 0.2
+                if self._mr_overlay is not None:
+                    wait_s = min(wait_s, 0.2)
                 for ov in (self._volume_overlay, self._gkey_overlay):
                     if ov is not None:
                         remaining = max(0.05, ov[0] - now)

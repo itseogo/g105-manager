@@ -184,6 +184,9 @@ def run_gui(
     server.listen(socket_key)
 
     cfg = ConfigManager(path=config_path)
+    from .i18n import set_language
+
+    set_language(str(cfg.settings.get("language", "auto")))
     window = G105MainWindow(cfg)
 
     def _on_second_instance() -> None:

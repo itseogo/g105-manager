@@ -45,6 +45,8 @@ from . import (
     VENDOR_ID,
 )
 
+from .i18n import tr
+
 logger = logging.getLogger(__name__)
 
 # Logitech G105 HID Report IDs and bitmasks (verified against sidewinderd g105.cpp)
@@ -499,12 +501,16 @@ class G105HidConnection:
         if not interfaces:
             if has_g15_keyboard_without_gkeys():
                 raise FileNotFoundError(
-                    "Logitech G15 Refresh Tastatur (046d:c226) erkannt, aber das "
-                    "G-Tasten/LCD-Gerät (046d:c227) fehlt. Bitte USB-Verbindung prüfen (lsusb)."
+                    tr(
+                        "Logitech G15 Refresh Tastatur (046d:c226) erkannt, aber das "
+                        "G-Tasten/LCD-Gerät (046d:c227) fehlt. Bitte USB-Verbindung prüfen (lsusb)."
+                    )
                 )
             raise FileNotFoundError(
-                "Keine Logitech G105 (046d:c248), G15 (046d:c227/c222) "
-                "oder G510 (046d:c22d/c22e) gefunden."
+                tr(
+                    "Keine Logitech G105 (046d:c248), G15 (046d:c227/c222) "
+                    "oder G510 (046d:c22d/c22e) gefunden."
+                )
             )
 
         last_error: Optional[Exception] = None
@@ -550,9 +556,12 @@ class G105HidConnection:
         first_path = interfaces[0].dev_path
         if isinstance(last_error, PermissionError):
             raise PermissionError(
-                f"Keine Zugriffsrechte für {first_path}. "
-                "Bitte udev-Regel (/lib/udev/rules.d/70-logitech-g105.rules) "
-                "via ./install.sh installieren und Tastatur neu anstecken."
+                tr(
+                    "Keine Zugriffsrechte für {path}. "
+                    "Bitte udev-Regel (/lib/udev/rules.d/70-logitech-g105.rules) "
+                    "via ./install.sh installieren und Tastatur neu anstecken.",
+                    path=first_path,
+                )
             ) from last_error
 
         raise OSError(
@@ -929,7 +938,7 @@ class G105BackgroundListener:
                         self._conn.set_profile_led(self._get_active_profile())
                 self._detected_pid = info.product_id
                 self._parser = G105ReportParser(product_id=info.product_id)
-                emit_status(True, f"Verbunden: {label}")
+                emit_status(True, tr("Verbunden: {label}", label=label))
             except PermissionError as exc:
                 self._detected_pid = None
                 emit_status(False, str(exc))
@@ -942,7 +951,7 @@ class G105BackgroundListener:
                 continue
             except Exception as exc:
                 self._detected_pid = None
-                emit_status(False, f"Verbindungsfehler: {exc}")
+                emit_status(False, tr("Verbindungsfehler: {exc}", exc=exc))
                 self._stop_event.wait(self._reconnect_interval_s)
                 continue
 
@@ -953,7 +962,7 @@ class G105BackgroundListener:
                     logger.info("Tastatur getrennt: %s", exc)
                     with self._conn_lock:
                         self._conn.close()
-                    emit_status(False, "Verbindung getrennt – suche erneut…")
+                    emit_status(False, tr("Verbindung getrennt – suche erneut…"))
                     self._stop_event.wait(self._reconnect_interval_s)
                     break
 

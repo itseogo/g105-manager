@@ -32,6 +32,7 @@ from .config import (
     PASTE_CLIPBOARD_CTRL_V,
     PASTE_XDOTOOL_TYPE,
 )
+from .i18n import tr
 from .macro_recorder import format_macro_summary
 
 logger = logging.getLogger(__name__)
@@ -515,7 +516,7 @@ class ClipboardBridge:
 
         return (
             False,
-            "Kein Zwischenablage-Tool gefunden (bitte xclip oder wl-clipboard via ./install.sh installieren).",
+            tr("Kein Zwischenablage-Tool gefunden (bitte xclip oder wl-clipboard via ./install.sh installieren)."),
         )
 
 
@@ -562,7 +563,7 @@ class ActionExecutor:
         action_type = binding.get("type", ACTION_NONE)
 
         if action_type == ACTION_NONE:
-            return True, "Keine Aktion zugewiesen."
+            return True, tr("Keine Aktion zugewiesen.")
 
         if action_type == ACTION_PROGRAM:
             return self.launch_program(binding.get("command", ""))
@@ -581,20 +582,20 @@ class ActionExecutor:
                 use_delays=bool(binding.get("macro_use_delays", True)),
             )
 
-        return False, f"Unbekannter Aktionstyp: {action_type}"
+        return False, tr("Unbekannter Aktionstyp: {t}", t=action_type)
 
     def play_macro(
         self, events: List[Dict[str, Any]], use_delays: bool = True
     ) -> Tuple[bool, str]:
         """Replay a recorded keyboard macro via /dev/uinput."""
         if not events:
-            return False, "Kein Makro aufgezeichnet (bitte mit MR oder in der GUI aufnehmen)."
+            return False, tr("Kein Makro aufgezeichnet (bitte mit MR oder in der GUI aufnehmen).")
         if self.uinput.play_macro_events(events, use_delays=use_delays):
             summary = format_macro_summary(events, max_steps=5)
-            return True, f"Makro abgespielt: {summary}"
+            return True, tr("Makro abgespielt: {summary}", summary=summary)
         return (
             False,
-            "Makro-Wiedergabe fehlgeschlagen (/dev/uinput nicht verfügbar – udev-Regel prüfen).",
+            tr("Makro-Wiedergabe fehlgeschlagen (/dev/uinput nicht verfügbar – udev-Regel prüfen)."),
         )
 
     def launch_program(self, command: str) -> Tuple[bool, str]:
@@ -602,11 +603,11 @@ class ActionExecutor:
         cleaned = command.strip()
         if cleaned == "@browser":
             return self._launch_default_mime_app(
-                "x-scheme-handler/http", fallback_uri="https://", friendly="Standard-Browser"
+                "x-scheme-handler/http", fallback_uri="https://", friendly=tr("Standard-Browser")
             )
         if cleaned == "@mail":
             return self._launch_default_mime_app(
-                "x-scheme-handler/mailto", fallback_uri="mailto:", friendly="E-Mail-Programm"
+                "x-scheme-handler/mailto", fallback_uri="mailto:", friendly=tr("E-Mail-Programm")
             )
         if cleaned == "@show-desktop":
             return self._trigger_show_desktop()
@@ -618,10 +619,10 @@ class ActionExecutor:
         try:
             args = parse_command_args(cleaned)
         except ValueError as exc:
-            return False, f"Ungültiger Befehl: {exc}"
+            return False, tr("Ungültiger Befehl: {exc}", exc=exc)
 
         if not args:
-            return False, "Kein Programm oder Befehl angegeben."
+            return False, tr("Kein Programm oder Befehl angegeben.")
 
         try:
             subprocess.Popen(
@@ -631,13 +632,13 @@ class ActionExecutor:
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
-            return True, f"Gestartet: {args[0]}"
+            return True, tr("Gestartet: {cmd}", cmd=args[0])
         except FileNotFoundError:
-            return False, f"Programm nicht gefunden: {args[0]}"
+            return False, tr("Programm nicht gefunden: {cmd}", cmd=args[0])
         except PermissionError:
-            return False, f"Programm nicht ausführbar: {args[0]}"
+            return False, tr("Programm nicht ausführbar: {cmd}", cmd=args[0])
         except OSError as exc:
-            return False, f"Start fehlgeschlagen: {exc}"
+            return False, tr("Start fehlgeschlagen: {exc}", exc=exc)
 
     @staticmethod
     def _launch_default_mime_app(
@@ -793,7 +794,7 @@ class ActionExecutor:
     ) -> Tuple[bool, str]:
         """Insert text into the currently focused application."""
         if text == "":
-            return False, "Kein Text zum Einfügen konfiguriert."
+            return False, tr("Kein Text zum Einfügen konfiguriert.")
 
         if paste_mode == PASTE_XDOTOOL_TYPE:
             return self._type_with_xdotool(text)
@@ -816,8 +817,13 @@ class ActionExecutor:
         if restore_clipboard and previous_clip is not None and previous_clip != text:
             self._schedule_clipboard_restore(previous_clip, delay_s=0.35)
 
-        shortcut_name = "Strg+Umschalt+V" if with_shift else "Strg+V"
-        return True, f"Text eingefügt ({clip_backend} + {shortcut_name} via {paste_backend})"
+        shortcut_name = tr("Strg+Umschalt+V") if with_shift else tr("Strg+V")
+        return True, tr(
+            "Text eingefügt ({clip} + {shortcut} via {paste})",
+            clip=clip_backend,
+            shortcut=shortcut_name,
+            paste=paste_backend,
+        )
 
     def _schedule_clipboard_restore(self, previous_text: str, delay_s: float = 0.35) -> None:
         if self._restore_timer is not None:

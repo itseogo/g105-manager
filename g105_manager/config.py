@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Dict, Tuple
 
 from . import MODEL_AUTO, MODEL_SPECS, PID_TO_MODEL, VALID_MODELS
+from .i18n import tr
 
 PROFILES = ("M1", "M2", "M3")
 ALL_G_KEYS: Tuple[str, ...] = tuple(f"G{i}" for i in range(1, 19))  # G1..G18
@@ -146,6 +147,7 @@ def default_config() -> Dict[str, Any]:
             "minimize_to_tray_on_close": True,
             "show_notifications": False,
             "block_on_lock_screen": True,
+            "language": "auto",
         },
         "lcd": default_lcd_config(),
         "profiles": profiles,
@@ -178,6 +180,8 @@ def normalize_config(raw: Any) -> Dict[str, Any]:
                         cfg["settings"][key] = max(0, min(2000, int(val)))
                     except (TypeError, ValueError):
                         pass
+                elif key == "language":
+                    cfg["settings"][key] = val if val in ("auto", "de", "en") else "auto"
 
     raw_lcd = raw.get("lcd")
     if isinstance(raw_lcd, dict):
@@ -335,7 +339,7 @@ class ConfigManager:
         normalized["macro_events"] = normalize_macro_events(
             binding.get("macro_events")
         )
-        normalized["macro_use_delays"] = bool(binding.get("macro_use_delays", False))
+        normalized["macro_use_delays"] = bool(binding.get("macro_use_delays", True))
         self.data["profiles"][profile][g_key] = normalized
 
     def export_full_backup(self, dest_path: Path) -> Path:
@@ -448,12 +452,19 @@ class ConfigManager:
             self.save()
             return (
                 "single_profile",
-                f"Profil nach {dest_prof} importiert ({info['configured_keys']} belegte Tasten).",
+                tr(
+                    "Profil nach {dest} importiert ({count} belegte Tasten).",
+                    dest=dest_prof,
+                    count=info["configured_keys"],
+                ),
             )
 
         self.data = normalize_config(raw)
         self.save()
         return (
             "full_backup",
-            f"Komplettes Backup importiert ({info['configured_keys']} belegte Tasten in M1–M3).",
+            tr(
+                "Komplettes Backup importiert ({count} belegte Tasten in M1–M3).",
+                count=info["configured_keys"],
+            ),
         )
